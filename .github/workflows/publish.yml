@@ -95,7 +95,8 @@ jobs:
           python3 -B scripts/test-ci-runners.py
           chmod +x scripts/test-bridge.sh
           ./scripts/test-bridge.sh --hub-version "${{ steps.plan.outputs.BESZEL_VERSION }}"
-          python3 scripts/test-bridge-e2e.py --build --hub-version "${{ steps.plan.outputs.BESZEL_VERSION }}"
+          python3 scripts/test-bridge-e2e.py --build --web-interface --hub-version "${{ steps.plan.outputs.BESZEL_VERSION }}"
+          python3 scripts/test-bridge-standalone.py --build --hub-version "${{ steps.plan.outputs.BESZEL_VERSION }}"
 
       - name: Login to GitHub Container Registry
         if: steps.plan.outputs.run_steps == 'true'
@@ -162,6 +163,7 @@ jobs:
           base="$5"
           tag_latest="${6:-false}"
           output_mode="${7:-push}"
+          target="${8:-app}"
 
           case "${base}" in
             alpine) build_from="ghcr.io/home-assistant/base:latest" ;;
@@ -195,6 +197,16 @@ jobs:
           if [ "$(basename "${context_dir}")" = "beszel_bridge" ]; then
             hass_type="app"
           fi
+          # Keep the array nonempty for macOS Bash 3.2 with nounset enabled.
+          labels=(--label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" --label "org.opencontainers.image.version=${version}")
+          if [ "${target}" = "standalone" ] && [ "$(basename "${context_dir}")" = "beszel_bridge" ]; then
+            labels+=(--target standalone)
+          elif [ "${target}" != "app" ]; then
+            echo "Unsupported build target: ${target}" >&2
+            exit 1
+          else
+            labels+=(--label "io.hass.version=${version}" --label "io.hass.type=${hass_type}")
+          fi
 
           # io.hass.arch is deliberately not set: a multi-arch build would stamp the
           # same value onto every platform. Supervisor validates the real image
@@ -206,10 +218,7 @@ jobs:
             --sbom=false \
             --build-arg "BUILD_FROM=${build_from}" \
             --build-arg "BUILD_VERSION=${version}" \
-            --label "io.hass.version=${version}" \
-            --label "io.hass.type=${hass_type}" \
-            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
-            --label "org.opencontainers.image.version=${version}" \
+            "${labels[@]}" \
             "${tags[@]}" \
             "${output_flag}" \
             "${context_dir}"
@@ -398,6 +407,9 @@ jobs:
             IMAGE="ghcr.io/vineetchoudhary/${suffix}"
             echo "::group::Publish ${id} (${platforms})"
             /tmp/build-app-image.sh "${IMAGE}" "${dir}" "${VERSION}" "${platforms}" "${base}" "true" "push"
+            if [ "${id}" = "bridge" ]; then
+              /tmp/build-app-image.sh "ghcr.io/vineetchoudhary/beszel-bridge" "${dir}" "${VERSION}" "${platforms}" "${base}" "true" "push" "standalone"
+            fi
             echo "::endgroup::"
           done <<< "$(/tmp/select-apps.sh "${IMAGE_TYPE}")"
 

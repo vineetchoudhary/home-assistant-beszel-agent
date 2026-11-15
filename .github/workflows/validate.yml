@@ -42,6 +42,16 @@ jobs:
           python3 -B scripts/test-release-workflow.py
           ./scripts/test-apps.sh --static
 
+      - name: Set up Node for Bridge form checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Verify simple Bridge setup and preserved advanced settings
+        run: |
+          npm install --prefix "$RUNNER_TEMP/bridge-ui-tests" --no-audit --no-fund jsdom@27.4.0
+          BESZEL_BRIDGE_UI_TEST_MODULES="$RUNNER_TEMP/bridge-ui-tests/node_modules" node --test scripts/test-bridge-web.cjs
+
       - name: Lint app YAML
         run: |
           pip install --quiet yamllint
@@ -77,6 +87,24 @@ jobs:
       - name: End-to-end test (Hub + every Agent)
         run: ./scripts/test-e2e.sh --all-agents
 
+  bridge-standalone:
+    name: Standalone Bridge and Home Assistant
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && inputs.full
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Standalone login, persistence, MQTT and direct Home Assistant API
+        run: python3 scripts/test-bridge-standalone.py --build
+
+      - name: Save standalone validation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bridge-standalone
+          path: .artifacts/bridge/standalone/report.json
+
   bridge-integration:
     name: Bridge and Home Assistant (Hub ${{ matrix.hub }})
     runs-on: ubuntu-latest
@@ -90,7 +118,12 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Bridge entities, hardware fixtures and dashboards
-        run: python3 scripts/test-bridge-e2e.py --build --hub-version "${{ matrix.hub }}" --report .artifacts/bridge/report.json
+        run: |
+          args=(--build --hub-version "${{ matrix.hub }}" --report .artifacts/bridge/report.json)
+          if [ "${{ matrix.hub }}" = "0.21.2" ]; then
+            args+=(--web-interface)
+          fi
+          python3 scripts/test-bridge-e2e.py "${args[@]}"
 
       - name: Save validation report
         if: always()
