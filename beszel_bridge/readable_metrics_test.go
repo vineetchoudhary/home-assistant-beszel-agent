@@ -155,23 +155,24 @@ func TestReadableDiscoveryAndAvailability(t *testing.T) {
 				sample.RawStats["mem"] = json.RawMessage(`[0,0,0,0]`)
 			}
 			next.systemMetrics(sample)
-			p.messages = nil
+			before := len(p.messages)
 			if err := s.publishTelemetry(next.system, next); err != nil {
 				t.Fatal(err)
 			}
 			available := mode == "fresh" || mode == "zero"
+			updates := &recordingPublisher{messages: p.messages[before:]}
 			for _, key := range []string{"memory_total", "memory_total_readable"} {
 				if (p.last(root+"/"+key+"/availability") == "online") != available {
 					t.Fatalf("%s has incorrect availability", key)
 				}
-				if !available && p.last(root+"/"+key) != "" {
+				if !available && updates.last(root+"/"+key) != "" {
 					t.Fatalf("%s republished an unavailable value", key)
 				}
 			}
 			if mode == "zero" && (p.last(root+"/memory_total") != "0" || p.last(root+"/memory_total_readable") != "0 B") {
 				t.Fatal("valid zero was lost")
 			}
-			for _, message := range p.messages {
+			for _, message := range updates.messages {
 				if message.topic == root+"/memory_total_readable" && message.retain {
 					t.Fatal("retained readable value can replay stale data")
 				}

@@ -22,6 +22,8 @@ The Bridge reads the Hub using a normal account and decodes known API fields ind
 
 The Hub's public SSH key and system IDs identify MQTT devices. Discovery messages are retained, live readings expire using source timestamps, and Watchdog checks the Bridge process separately from Hub/MQTT connectivity.
 
+`publish_only_changes` defaults on. An in-memory publication cache suppresses repeated states, unchanged attributes, timestamp-only attribute changes and repeated availability messages. Fresh unchanged readings and identical attribute snapshots are refreshed before expiry and at least once per minute when the poll interval permits. Value and meaningful attribute changes retain their current source metadata. Availability is always evaluated against the current source, and missing/stale data is never refreshed from the cache. Reconnects, Home Assistant birth and discovery changes force current snapshots. No reading cache is persisted, and original MQTT topics, payload formats and entity identities are preserved.
+
 Bad readings and failed per-server requests affect only their sensors. Incomplete inventories preserve discovery. Connection, authentication and identity failures make Hub readings unavailable while the Bridge keeps retrying.
 
 Expanded adapters read current samples, native 10-minute peaks and independent inventories for SMART, containers, services, storage pools, probes, system details and account-owned alerts. Package inventory uses the Hub's read-only GET endpoint. At most four Hub requests run concurrently. MQTT publication and manifest writes are serialized. Component definitions extend the ownership manifest without changing original IDs or topics.

@@ -23,7 +23,7 @@ func fixture[T any](t *testing.T, version, name string) T {
 	return value
 }
 func testConfig() Config {
-	return Config{HubURL: "http://hub:8090/beszel", HubEmail: "reader@example.test", HubPassword: "secret-do-not-log", MQTTSource: "manual", MQTTHost: "broker", MQTTPort: 1883, PollInterval: 30, StaleAfter: 180, DiscoveryPrefix: "homeassistant", HAStatusTopic: "homeassistant/status"}
+	return Config{HubURL: "http://hub:8090/beszel", HubEmail: "reader@example.test", HubPassword: "secret-do-not-log", MQTTSource: "manual", MQTTHost: "broker", MQTTPort: 1883, PublishOnlyChanges: true, PollInterval: 30, StaleAfter: 180, DiscoveryPrefix: "homeassistant", HAStatusTopic: "homeassistant/status"}
 }
 
 func TestEnableAllEntitiesConfiguration(t *testing.T) {

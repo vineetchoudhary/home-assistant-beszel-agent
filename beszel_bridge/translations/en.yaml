@@ -53,6 +53,9 @@ configuration:
   history_retention_days:
     name: Entity history retention (days)
     description: "Delete selected Bridge entities' recorded states older than this many days. 0 disables cleanup."
+  publish_only_changes:
+    name: Publish only changed readings
+    description: "Reduce MQTT traffic and history writes by skipping repeated readings and timestamp-only attribute changes. Periodic state refreshes preserve availability. Turn off to publish every poll."
   poll_interval:
     name: Poll interval (seconds)
     description: "Time between Hub polls, from 15 to 300 seconds."

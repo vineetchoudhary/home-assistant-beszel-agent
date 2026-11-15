@@ -52,6 +52,7 @@ type service struct {
 	health              *health
 	now                 func() time.Time
 	published           map[string]string
+	messages            map[string]publishedMessage
 	warnings            map[string]string
 	collections         map[string]collectionResult
 	entityEnableWarning string
@@ -101,7 +102,7 @@ func (s *service) diagnostics(info HubInfo) error {
 			return err
 		}
 	}
-	return s.pub.publish(s.state.root()+"/hub_version", info.Version, false)
+	return s.publishValue(s.state.root()+"/hub_version", info.Version, 0)
 }
 
 func (s *service) configMessage(topic string, payload any, entity ownedEntity) error {
@@ -122,6 +123,14 @@ func (s *service) configMessage(topic string, payload any, entity ownedEntity) e
 		return err
 	}
 	s.published[topic] = string(data)
+	if entity.System != "" {
+		// Discovery updates may reload the MQTT entity. Follow them with a full
+		// current snapshot even if the reading has not changed.
+		root := s.state.hostRoot(entity.System) + "/" + entity.Metric
+		delete(s.messages, root)
+		delete(s.messages, root+"/attributes")
+		delete(s.messages, root+"/availability")
+	}
 	return nil
 }
 
@@ -170,14 +179,14 @@ func (s *service) sync(ctx context.Context) error {
 	if err = s.reconcile(present, now, inventory.Complete); err != nil {
 		return err
 	}
-	if err = s.pub.publish(s.state.root()+"/hub/availability", "online", true); err != nil {
+	if err = s.publishMessage(s.state.root()+"/hub/availability", "online", true, 0, false); err != nil {
 		return err
 	}
-	if err = s.pub.publish(s.state.root()+"/last_sync", now.UTC().Format(time.RFC3339), false); err != nil {
+	if err = s.publishValue(s.state.root()+"/last_sync", now.UTC().Format(time.RFC3339), 0); err != nil {
 		return err
 	}
 	for key, value := range map[string]any{"monitored_systems": count, "degraded_systems": degraded, "inventory_incomplete": map[bool]string{true: "ON", false: "OFF"}[!inventory.Complete]} {
-		if err = s.pub.publish(s.state.root()+"/"+key, fmt.Sprint(value), false); err != nil {
+		if err = s.publishValue(s.state.root()+"/"+key, fmt.Sprint(value), 0); err != nil {
 			return err
 		}
 	}
@@ -259,14 +268,14 @@ func (s *service) syncSystem(ctx context.Context, system System) error {
 	validStatus := system.Status == "up" || system.Status == "down" || system.Status == "paused" || system.Status == "pending"
 	statusAvailability := "offline"
 	if validStatus {
-		if err := s.pub.publish(s.state.hostRoot(system.ID)+"/system_status", system.Status, false); err != nil {
+		if err := s.publishValue(s.state.hostRoot(system.ID)+"/system_status", system.Status, s.cfg.StaleAfter); err != nil {
 			return err
 		}
 		statusAvailability = "online"
 	} else {
 		issues = append(issues, errors.New("missing or unsupported system status"))
 	}
-	if err := s.pub.publish(s.state.hostRoot(system.ID)+"/system_status/availability", statusAvailability, true); err != nil {
+	if err := s.publishAvailability(s.state.hostRoot(system.ID)+"/system_status", statusAvailability); err != nil {
 		return err
 	}
 	sample, err := s.hub.latestSample(ctx, system.ID)
@@ -289,12 +298,12 @@ func (s *service) syncSystem(ctx context.Context, system System) error {
 	}
 	connectivityAvailability := "offline"
 	if connection != "" {
-		if err = s.pub.publish(s.state.hostRoot(system.ID)+"/connectivity", connection, false); err != nil {
+		if err = s.publishValue(s.state.hostRoot(system.ID)+"/connectivity", connection, s.cfg.StaleAfter); err != nil {
 			return err
 		}
 		connectivityAvailability = "online"
 	}
-	if err = s.pub.publish(s.state.hostRoot(system.ID)+"/connectivity/availability", connectivityAvailability, true); err != nil {
+	if err = s.publishAvailability(s.state.hostRoot(system.ID)+"/connectivity", connectivityAvailability); err != nil {
 		return err
 	}
 	for _, key := range sortedMetricKeys() {
@@ -313,12 +322,12 @@ func (s *service) syncSystem(ctx context.Context, system System) error {
 		}
 		available := "offline"
 		if exists && isFresh {
-			if err = s.pub.publish(s.state.hostRoot(system.ID)+"/"+key, value, false); err != nil {
+			if err = s.publishValue(s.state.hostRoot(system.ID)+"/"+key, value, s.cfg.StaleAfter); err != nil {
 				return err
 			}
 			available = "online"
 		}
-		if err = s.pub.publish(s.state.hostRoot(system.ID)+"/"+key+"/availability", available, true); err != nil {
+		if err = s.publishAvailability(s.state.hostRoot(system.ID)+"/"+key, available); err != nil {
 			return err
 		}
 	}
@@ -359,15 +368,14 @@ func (s *service) reconcile(present map[string]bool, now time.Time, complete boo
 				}
 				remove = remove || now.Sub(since) >= 5*time.Minute
 			}
-			if err := s.pub.publish(s.state.hostRoot(entity.System)+"/"+entity.Metric+"/availability", "offline", true); err != nil {
+			if err := s.publishAvailability(s.state.hostRoot(entity.System)+"/"+entity.Metric, "offline"); err != nil {
 				return err
 			}
 		}
 		if remove {
-			if err := s.state.removeEntity(s.pub, s.dir, topic); err != nil {
+			if err := s.removeEntity(topic); err != nil {
 				return err
 			}
-			delete(s.published, topic)
 		}
 	}
 	remaining := map[string]bool{}
@@ -459,14 +467,14 @@ func run(ctx context.Context, c Config, dir, address string) error {
 				if !online {
 					continue
 				}
-				s.published = map[string]string{}
-				_ = pub.publish(state.root()+"/hub/availability", "offline", true)
-				_ = pub.publish(state.root()+"/availability", "online", true)
+				s.resetPublicationCache()
+				_ = s.publishMessage(state.root()+"/hub/availability", "offline", true, 0, false)
+				_ = s.publishMessage(state.root()+"/availability", "online", true, 0, false)
 				s.poll(ctx)
 			case <-ticker.C:
 				if client.IsConnectionOpen() {
 					h.update(func(status *healthStatus) { status.MQTTConnected = true })
-					_ = pub.publish(state.root()+"/availability", "online", true)
+					_ = s.publishMessage(state.root()+"/availability", "online", true, 0, false)
 					s.poll(ctx)
 				}
 			}
@@ -492,7 +500,10 @@ func (s *service) poll(ctx context.Context) {
 				slog.Warn("Cannot reset component removal grace", "reason", saveErr)
 			}
 		}
-		_ = s.pub.publish(s.state.root()+"/hub/availability", "offline", true)
+		// Recovery must republish current data even when its values match those
+		// observed before the outage. Cached readings are never replayed.
+		s.invalidateReadings()
+		_ = s.publishMessage(s.state.root()+"/hub/availability", "offline", true, 0, false)
 		s.health.update(func(h *healthStatus) { h.HubConnected = false; h.Error = err.Error() })
 		if ctx.Err() == nil {
 			slog.Warn("Bridge sync is waiting", "reason", err)

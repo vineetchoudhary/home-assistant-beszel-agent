@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"reflect"
 	"sort"
 	"time"
@@ -85,19 +84,12 @@ func (s *service) publishTelemetry(system System, b *telemetry) error {
 		validTime := !r.Source.IsZero() && !r.Source.After(b.now.Add(30*time.Second))
 		validStatus := system.Status == "up" || !(system.Status == "down" || system.Status == "paused" || system.Status == "pending")
 		if present && validTime && (r.Snapshot || (validStatus && fresh(r.Source, b.now, r.Definition.Expiry))) {
-			data, err := json.Marshal(r.Attributes)
-			if err != nil {
-				return err
-			}
-			if err = s.pub.publish(root+"/attributes", data, false); err != nil {
-				return err
-			}
-			if err = s.pub.publish(root, r.Value, false); err != nil {
+			if err := s.publishReading(root, r); err != nil {
 				return err
 			}
 			available = "online"
 		}
-		if err := s.pub.publish(root+"/availability", available, true); err != nil {
+		if err := s.publishAvailability(root, available); err != nil {
 			return err
 		}
 		groupedReady[entity.Metric] = available == "online"
@@ -111,10 +103,9 @@ func (s *service) publishTelemetry(system System, b *telemetry) error {
 			}
 			// Remove only this Bridge's replaced discovery after its summary was
 			// successfully published from a complete, fresh inventory.
-			if err := s.state.removeEntity(s.pub, s.dir, topic); err != nil {
+			if err := s.removeEntity(topic); err != nil {
 				return err
 			}
-			delete(s.published, topic)
 		}
 	}
 	return s.reconcileComponents(system.ID, b)
@@ -143,10 +134,9 @@ func (s *service) reconcileComponents(system string, b *telemetry) error {
 	}
 	for topic, entity := range s.state.Topics {
 		if entity.System == system && remove[entity.Component] {
-			if err := s.state.removeEntity(s.pub, s.dir, topic); err != nil {
+			if err := s.removeEntity(topic); err != nil {
 				return err
 			}
-			delete(s.published, topic)
 		}
 	}
 	for component, removed := range remove {

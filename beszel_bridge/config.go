@@ -35,6 +35,7 @@ type Config struct {
 	GroupEntities        bool            `json:"group_entities"`
 	EnableAllEntities    bool            `json:"enable_all_entities"`
 	HistoryRetentionDays int             `json:"history_retention_days"`
+	PublishOnlyChanges   bool            `json:"publish_only_changes"`
 	PollInterval         int             `json:"poll_interval"`
 	StaleAfter           int             `json:"stale_after"`
 	DetailStaleAfter     int             `json:"detail_stale_after"`
@@ -52,7 +53,7 @@ var topicPart = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 var recordID = regexp.MustCompile(`^[a-z0-9]{15}$`)
 
 func loadConfig(filename string) (Config, error) {
-	c := Config{MQTTSource: "supervisor", MQTTPort: 1883, PollInterval: 30,
+	c := Config{MQTTSource: "supervisor", MQTTPort: 1883, PollInterval: 30, PublishOnlyChanges: true,
 		DiscoveryPrefix: "homeassistant", HAStatusTopic: "homeassistant/status"}
 	data, err := os.ReadFile(filename)
 	if err != nil {

@@ -38,6 +38,7 @@ options:
   group_entities: false
   enable_all_entities: false
   history_retention_days: 0
+  publish_only_changes: true
   poll_interval: 30
   stale_after: 0
   detail_stale_after: 172800
@@ -66,6 +67,7 @@ schema:
   group_entities: bool
   enable_all_entities: bool
   history_retention_days: int(0,365)
+  publish_only_changes: bool
   poll_interval: int(15,300)
   stale_after: int(0,86400)
   detail_stale_after: int(3600,31536000)

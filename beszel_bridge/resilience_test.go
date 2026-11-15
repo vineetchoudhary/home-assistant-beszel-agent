@@ -328,6 +328,7 @@ func (failingPublisher) publish(string, any, bool) error { return errors.New("MQ
 func TestPublisherFailureIsNotHiddenAsADataIssue(t *testing.T) {
 	lab := newResilienceLab(t)
 	lab.service.pub = failingPublisher{}
+	lab.service.resetPublicationCache()
 	if err := lab.service.sync(context.Background()); err == nil {
 		t.Fatal("MQTT failure was hidden")
 	}

@@ -140,6 +140,7 @@ class Lab:
         self.containers = []
         self.network_created = False
         self.checks = []
+        self.publishing_measurements = {}
         self.ha_url = ""
 
     def build(self):
@@ -244,7 +245,9 @@ class Lab:
 
     def assert_identities_preserved(self, identities):
         current = {entity["unique_id"]: entity["entity_id"] for entity in self.snapshot()["entities"]}
-        assert all(current.get(key) == value for key, value in identities.items()), "Existing entity identity changed"
+        changed = {key: {"expected": value, "actual": current.get(key)} for key, value in identities.items() if current.get(key) != value}
+        assert not changed, "Existing entity identity changed: " + json.dumps(changed, sort_keys=True)
+        return True
 
     @staticmethod
     def component_key(family, identity, metric):
@@ -291,6 +294,7 @@ class Lab:
         self.snapshot(enable_key=raw_key)
         self.wait("raw SMART attribute preserves large integer metadata", lambda: self.entity(raw_key) and self.entity(raw_key)["attributes"].get("raw_value") == "9007199254740993")
         self.enable_all_entity_checks()
+        self.publishing_checks()
         self.readable_metric_checks()
         self.history_retention_checks()
         self.grouped_entity_checks()
@@ -299,6 +303,75 @@ class Lab:
         fault.write_text(json.dumps({"expanded": True}))
         self.wait("valid disk recovers combined usage", lambda: self.entity(combined)["state"] == "14")
         fault.unlink()
+
+    def publishing_checks(self):
+        snapshot = self.snapshot()
+        keys = ("memory_total", "memory_total_readable")
+        prefix = self.namespace + "_" + self.system_id + "_"
+        entities = {row["unique_id"].removeprefix(prefix): row["entity_id"] for row in snapshot["entities"] if row["unique_id"].startswith(prefix)}
+        # The synthetic fixture replaces the live Agent's capabilities. Its
+        # absent CPU cores/interfaces can legitimately finish their five-minute
+        # removal grace during this longer test. Track fixture-backed entities.
+        tracked = set(keys) | {"cpu_usage", "memory_usage", "disk_usage", "network_receive", "network_transmit",
+                               "uptime", "uptime_human", "last_sample", "disk_capacity", "filesystems_combined_capacity",
+                               self.component_key("smart", "smt000000000001", "status"),
+                               self.component_key("containers", "abcdef123456", "status"),
+                               self.component_key("services", "svc000000000001", "state")}
+        identities = {row["unique_id"]: row["entity_id"] for row in snapshot["entities"]
+                      if row["unique_id"] in {prefix + key for key in tracked} or row["unique_id"].startswith(self.namespace + "_bridge_")}
+        assert {prefix + key for key in tracked}.issubset(identities), "Fixture-backed identity checks lack expected sensors"
+        discovery = self.options.get("discovery_prefix", "homeassistant") + "/sensor/" + prefix + "memory_total/config"
+        config = json.loads(self.docker("exec", self.broker, "mosquitto_sub", "-C", "1", "-W", "5", "-t", discovery))
+        root = config["state_topic"].rsplit("/system/", 1)[0]
+        # A one-minute refresh can fall on the following poll. Include that
+        # scheduling margin rather than depending on sub-second tick alignment.
+        window = max(80, self.options["poll_interval"] * 5 + 5)
+
+        def rows():
+            command = ["exec", self.ha, "python", "/repo/scripts/bridge-ha-publishing.py"]
+            for key in keys:
+                command.extend(["--entity-id", entities[key]])
+            return json.loads(self.docker(*command))
+
+        for enabled in (False, True):
+            mode = "changes" if enabled else "every_poll"
+            self.stop_bridge()
+            self.options["publish_only_changes"] = enabled
+            self.save_options()
+            self.start_bridge()
+            self.wait("publishing mode " + mode + " completes a sync", lambda: self.status().get("last_sync") and self.readable("memory_total_readable"))
+            # The lab's default Recorder commit interval is five seconds.
+            time.sleep(6)
+            before = rows()
+            listener = subprocess.Popen(["docker", "exec", self.broker, "mosquitto_sub", "-R", "-v", "-t", root + "/#", "-W", str(window)],
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                output, _ = listener.communicate(timeout=window + 15)
+            except BaseException:
+                listener.kill()
+                listener.communicate()
+                raise
+            assert listener.returncode in (0, 27), "MQTT traffic capture failed"
+            messages = [line for line in output.splitlines() if line.startswith(root + "/")]
+            assert messages, "MQTT traffic capture did not observe Bridge messages"
+            time.sleep(6)
+            after = rows()
+            self.publishing_measurements[mode] = {
+                "window_seconds": window, "mqtt_messages": len(messages),
+                "static_entity_history_rows": sum(after[entity] - before[entity] for entity in before),
+            }
+            state = self.entity("memory_total_readable")
+            assert state["state"] == "8.59 GB" and state["attributes"].get("source_timestamp"), "Unchanged live sensor lost its state or metadata"
+            if enabled:
+                assert any(line.startswith(root + "/system/" + self.system_id + "/memory_total_readable ") for line in messages), "Unchanged sensor did not receive its periodic state refresh"
+            print("MEASURE publishing " + mode + " " + json.dumps(self.publishing_measurements[mode], sort_keys=True), flush=True)
+
+        legacy = self.publishing_measurements["every_poll"]
+        optimized = self.publishing_measurements["changes"]
+        assert optimized["mqtt_messages"] < legacy["mqtt_messages"], "Change-aware publishing did not reduce MQTT messages"
+        assert legacy["static_entity_history_rows"] > 0 and optimized["static_entity_history_rows"] == 0, "Timestamp-only history writes were not eliminated for the static sensors"
+        self.assert_identities_preserved(identities)
+        self.checks.extend(["change-aware publishing reduces measured MQTT traffic", "unchanged byte sensors create no timestamp-only Recorder rows", "unchanged sensor refreshes preserve values and attributes without changing entity IDs"])
 
     def readable_metric_checks(self):
         def match(expected):
@@ -666,6 +739,7 @@ with urllib.request.urlopen(r,timeout=15) as response: print(response.read().dec
         self.wait("remote HTTPS base-path Hub with private CA", self.metric_ready)
         self.data_fault_checks()
         self.expanded_metric_checks()
+        self.wait("live Agent entity identities return after synthetic fixtures", lambda: self.assert_identities_preserved(identities), timeout=120)
         # Require a new successful sync after restart, not a restored HA value.
         self.wait("remote Hub performs a successful sync", lambda: '"hub_connected":true' in self.docker("exec", self.bridge, "/usr/local/bin/bridge", "status").replace(" ", ""))
         self.assert_identities_preserved(identities)
@@ -771,7 +845,7 @@ def main():
                   "bridge_image_id": lab.docker("image", "inspect", args.image, "--format", "{{.Id}}"),
                   "bridge_architecture": lab.docker("image", "inspect", args.image, "--format", "{{.Architecture}}"),
                   "hub_image_id": lab.docker("image", "inspect", args.hub_image, "--format", "{{.Id}}"),
-                  "checks": lab.checks,
+                  "checks": lab.checks, "publishing_measurements": lab.publishing_measurements,
                   "supervisor_validated": False, "remote_machine": "isolated HTTPS proxy topology; physical remote deployment not tested"}
         if args.keep:
             report["retained_environment"] = {"ha_url": lab.ha_url, "directory": str(lab.directory), "network": lab.tag, "containers": lab.containers}
@@ -790,6 +864,7 @@ def main():
         if args.report:
             args.report.parent.mkdir(parents=True, exist_ok=True)
             args.report.write_text(json.dumps({"hub_version": args.hub_version, "checks": lab.checks,
+                                               "publishing_measurements": lab.publishing_measurements,
                                                "failure_type": type(error).__name__}, indent=2) + "\n")
         raise
     finally:
