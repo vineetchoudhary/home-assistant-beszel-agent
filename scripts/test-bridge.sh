@@ -13,6 +13,9 @@ if [ "${1:-}" = "--module" ]; then
     fi
     go test -mod=readonly -count=1 ./...
     go vet -mod=readonly ./...
+    if command -v node >/dev/null 2>&1; then
+        node --check web/app.js
+    fi
     bridge_build_tmp="$(mktemp -d)"
     trap 'rm -rf "${bridge_build_tmp}"' EXIT HUP INT TERM
     for bridge_arch in amd64 arm64; do

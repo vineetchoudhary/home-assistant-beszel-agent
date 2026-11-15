@@ -3,6 +3,9 @@
 For contributors testing on a disposable or backed-up Home Assistant system. Record the app, HA OS, Supervisor, Core, Hub and architecture versions with each result. These manual checks track platform acceptance separately from the automated publishing checks.
 
 - [ ] Install and configure the Bridge using the [setup guide](../beszel_bridge/DOCS.md#setup), with Protection mode enabled.
+- [ ] Open the unconfigured app through Ingress, complete web setup, and confirm there is no generated Configuration form. Upgrade an existing installation and confirm all options import, IDs survive and later Supervisor options rewrites do not replace web edits.
+- [ ] Verify authenticated Ingress access, admin sidebar visibility, direct-access rejection, relative asset paths, private backups and password redaction on actual Supervisor.
+- [ ] Apply global profiles, per-system overrides, per-family grouping and component filters without an app restart. Check excluded discovery, restoration, reading reasons and conflicting browser edits.
 - [ ] Connect a local Hub by its internal hostname on `8090`, with its published port enabled and disabled. Verify base paths and access independent of Ingress.
 - [ ] Connect a remote Hub over LAN and HTTPS, including a base path and a private CA in read-only `/ssl`. Reject untrusted certificates.
 - [ ] Verify recorded Hub versions, readonly sharing, no shared systems, reduced permissions, session expiry and password changes. Check that newer version metadata is accepted and malformed fields leave other readings and servers working.

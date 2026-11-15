@@ -1,0 +1,30 @@
+services:
+  bridge:
+    image: beszel-bridge:local
+    build:
+      context: .
+      target: standalone
+    restart: unless-stopped
+    ports:
+      - "${BRIDGE_BIND:-127.0.0.1}:${BRIDGE_PORT:-8099}:8099"
+    environment:
+      BESZEL_BRIDGE_WEB_USERNAME: "${BRIDGE_WEB_USERNAME:-admin}"
+      BESZEL_BRIDGE_WEB_PASSWORD_FILE: /run/secrets/web_password
+    secrets:
+      - web_password
+    volumes:
+      - bridge_data:/data
+      # Mount private CA files here if needed; enter /ssl/<file>.pem in the UI.
+      # - ./ssl:/ssl:ro
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+secrets:
+  web_password:
+    file: ./secrets/web_password
+
+volumes:
+  bridge_data:

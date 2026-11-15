@@ -215,7 +215,9 @@ with open(os.environ['CALLS_FILE'],'a') as output: output.write(json.dumps(call)
                 self.assertEqual((directory / "beszel_version").read_text(), "0.21.1\n")
                 self.assertEqual((directory / "CHANGELOG.md").read_text(), "original notes\n")
         builds = self.recorded("build-app-image.sh")
-        self.assertEqual([(call["args"][1], call["args"][2]) for call in builds], [("beszel_bridge", "0.21.1.4")])
+        self.assertEqual([(call["args"][1], call["args"][2]) for call in builds], [("beszel_bridge", "0.21.1.4")] * 2)
+        self.assertEqual(builds[1]["args"][0], "ghcr.io/vineetchoudhary/beszel-bridge")
+        self.assertEqual(builds[1]["args"][-1], "standalone")
         staged = [call["args"][1:] for call in self.recorded("git") if call["args"][0] == "add"]
         self.assertEqual(staged, [["beszel_bridge/config.yaml", "beszel_bridge/CHANGELOG.md"]])
         release = self.recorded("gh")[0]
@@ -231,9 +233,30 @@ with open(os.environ['CALLS_FILE'],'a') as output: output.write(json.dumps(call)
         self.execute("Update selected app versions", result)
         self.execute("Publish images", result)
         builds = self.recorded("build-app-image.sh")
-        self.assertEqual(len(builds), 7)
+        self.assertEqual(len(builds), 8)
         self.assertEqual(next(call["args"][2] for call in builds if call["args"][1] == "beszel_bridge"), "0.21.2.1")
         self.assertEqual((directory / "CHANGELOG.md").read_text(), "original notes\n")
+
+    def test_standalone_build_target_has_its_own_image_and_no_supervisor_labels(self):
+        body = re.search(r"cat > /tmp/build-app-image.sh <<'EOF'\n(.*?)\n          EOF", WORKFLOW, re.S)[1]
+        helper = self.directory / "actual-build-app-image.sh"
+        helper.write_text(textwrap.dedent(body) + "\n")
+        helper.chmod(0o755)
+        docker = self.directory / "docker"
+        docker.write_text((self.directory / "build-app-image.sh").read_text())
+        docker.chmod(0o755)
+        for target in ("app", "standalone"):
+            result = subprocess.run([str(helper), "example/bridge", "beszel_bridge", "0.21.1.4", "linux/amd64,linux/arm64", "alpine", "true", "push", target], cwd=self.directory, env=self.env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            args = self.recorded("docker")[-1]["args"]
+            self.assertIn("example/bridge:0.21.1.4", args)
+            self.assertIn("example/bridge:latest", args)
+            self.assertIn("linux/amd64,linux/arm64", args)
+            self.assertEqual("--target" in args, target == "standalone")
+            self.assertEqual("io.hass.type=app" in args, target == "app")
+            self.assertEqual("io.hass.version=0.21.1.4" in args, target == "app")
+        result = subprocess.run([str(helper), "example/bridge", "beszel_bridge", "0.21.1.4", "linux/amd64,linux/arm64", "alpine", "true", "load", "standalone"], cwd=self.directory, env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0, "multi-platform load was accepted")
 
     def test_release_notes_describe_the_selected_apps(self):
         for scope in ("all", "all-except-bridge"):

@@ -23,7 +23,9 @@ See the [illustrated installation guide](docs/INSTALLATION.md) for the full setu
 
 ## Beszel Bridge
 
-[Beszel Bridge](beszel_bridge/DOCS.md) brings Hub readings into Home Assistant through MQTT.
+[Beszel Bridge](beszel_bridge/DOCS.md) brings Hub readings into Home Assistant through MQTT. Its web interface manages connections, monitoring profiles, component filters and reading diagnostics.
+
+Using Home Assistant Container or another Docker host? [Install the standalone Bridge with Docker Compose](beszel_bridge/DOCKER.md).
 
 [![Beszel Bridge dashboard showing server readings and Bridge and Hub connection status](docs/screenshots/beszel-bridge/overview-desktop.webp)](beszel_bridge/DOCS.md)
 

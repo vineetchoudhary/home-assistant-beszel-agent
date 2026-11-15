@@ -42,7 +42,9 @@ Images use one multi-architecture manifest without an `-{arch}` suffix. Intel is
 
 ## Bridge release checks
 
-Bridge and full-repository releases run both Bridge test scripts against the candidate Hub version before publishing. There is no manual readiness flag. The Bridge uses the stable app stage.
+Bridge and full-repository releases run the Bridge checks against the candidate Hub version before publishing, including managed-settings, Ingress and standalone Docker checks. There is no manual readiness flag. The Bridge uses the stable app stage.
+
+Selecting Bridge also publishes `ghcr.io/vineetchoudhary/beszel-bridge` from Dockerfile target `standalone`, alongside the existing Supervisor image. Both use the Bridge's version, `latest`, amd64 and arm64. `all-except-bridge` skips both. The standalone target has no Home Assistant labels or Supervisor entrypoint, and publication remains part of the selected release workflow.
 
 1. The workflow checks unit tests, captured fixtures, builds and real Hub, MQTT and Home Assistant behavior, including invalid-field isolation and recovery.
 2. Capture sanitized fixtures for new Hub versions and record successful coverage in `tested_hub_versions` in [compatibility.json](../beszel_bridge/compatibility.json).

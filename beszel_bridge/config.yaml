@@ -19,60 +19,10 @@ homeassistant_api: true
 map:
   - type: ssl
     read_only: true
-options:
-  cleanup: false
-  hub_url: null
-  hub_email: null
-  hub_password: null
-  hub_ca_file: ""
-  mqtt_source: supervisor
-  mqtt_host: ""
-  mqtt_port: 1883
-  mqtt_username: ""
-  mqtt_password: ""
-  mqtt_tls: false
-  mqtt_ca_file: ""
-  include_systems: []
-  exclude_systems: []
-  metrics: []
-  group_entities: false
-  enable_all_entities: false
-  history_retention_days: 0
-  publish_only_changes: true
-  poll_interval: 30
-  stale_after: 0
-  detail_stale_after: 172800
-  disk_aggregate_exclude: []
-  discovery_prefix: homeassistant
-  ha_status_topic: homeassistant/status
-schema:
-  cleanup: bool
-  hub_url: str
-  hub_email: email
-  hub_password: password
-  hub_ca_file: str
-  mqtt_source: list(supervisor|manual)
-  mqtt_host: str
-  mqtt_port: port
-  mqtt_username: str
-  mqtt_password: password
-  mqtt_tls: bool
-  mqtt_ca_file: str
-  include_systems:
-    - match(^[a-z0-9]{15}$)
-  exclude_systems:
-    - match(^[a-z0-9]{15}$)
-  metrics:
-    - list(cpu_usage|memory_usage|disk_usage|temperature|network_receive|network_transmit|uptime|last_sample|cpu|memory|swap|filesystems|disk_io|network|temperatures|fans|gpus|batteries|wifi|smart|smart_attributes|containers|services|storage_pools|network_monitors|package_updates|alerts|system_info|uptime_human)
-  group_entities: bool
-  enable_all_entities: bool
-  history_retention_days: int(0,365)
-  publish_only_changes: bool
-  poll_interval: int(15,300)
-  stale_after: int(0,86400)
-  detail_stale_after: int(3600,31536000)
-  disk_aggregate_exclude:
-    - system: match(^[a-z0-9]{15}$)
-      filesystem: str
-  discovery_prefix: match(^[A-Za-z0-9_-]+$)
-  ha_status_topic: str
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:lan-connect
+panel_title: Beszel Bridge
+panel_admin: true
+options: {}
+schema: false

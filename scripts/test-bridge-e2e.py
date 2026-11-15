@@ -581,7 +581,9 @@ class Lab:
             env_file.write_text("SUPERVISOR_TOKEN=" + self.ha_token + "\n")
             env_file.chmod(0o600)
             environment = ["--env-file", str(env_file)]
-        self.bridge = self.start("bridge", self.args.image, *environment, "-v", f"{self.bridge_dir}:/data", "-v", f"{self.directory}:/ssl:ro")
+        if getattr(self, "ingress_peer", None):
+            environment += ["-e", "BESZEL_BRIDGE_INGRESS_PEER=" + self.ingress_peer]
+        self.bridge = self.start("bridge", self.args.image, *environment, "--network-alias", "bridge", "-v", f"{self.bridge_dir}:/data", "-v", f"{self.directory}:/ssl:ro")
 
     def stop_bridge(self):
         self.docker("rm", "-fv", self.bridge)
@@ -591,6 +593,15 @@ class Lab:
         target = self.bridge_dir / "options.json"
         target.write_text(json.dumps(self.options))
         target.chmod(0o600)
+        # Legacy options import once. Tests that change collector configuration
+        # after that point update its managed file while the Bridge is stopped.
+        managed = self.bridge_dir / "bridge-settings.json"
+        if managed.exists():
+            settings = json.loads(managed.read_text())
+            settings["config"].update(self.options)
+            settings["revision"] += 1
+            managed.write_text(json.dumps(settings))
+            managed.chmod(0o600)
 
     def prepare(self):
         self.docker("network", "create", self.tag)
@@ -695,7 +706,7 @@ with urllib.request.urlopen(r,timeout=15) as response: print(response.read().dec
         auth = self.request(self.ha_url, "/auth/token", {"grant_type": "authorization_code", "code": response["auth_code"], "client_id": self.client_id}, form=True)
         self.ha_token = auth["access_token"]
         token_file = self.ha_dir / "bridge-test-auth.json"
-        token_file.write_text(json.dumps({"access_token": self.ha_token, "namespace": self.namespace, "system_id": self.system_id, "hub_browser_url": "https://monitoring.example.com"}))
+        token_file.write_text(json.dumps({"access_token": self.ha_token, "refresh_token": auth.get("refresh_token"), "client_id": self.client_id, "namespace": self.namespace, "system_id": self.system_id, "hub_browser_url": "https://monitoring.example.com"}))
         token_file.chmod(0o600)
         for path, payload in [("/api/onboarding/core_config", {}), ("/api/onboarding/analytics", {}), ("/api/onboarding/integration", {"client_id": self.client_id, "redirect_uri": self.client_id})]:
             self.request(self.ha_url, path, payload, self.ha_token)
@@ -767,7 +778,7 @@ with urllib.request.urlopen(r,timeout=15) as response: print(response.read().dec
         self.assert_identities_preserved(identities)
         self.snapshot(dashboard=True)
         self.checks.append("both standard-card dashboard templates imported with actual entity IDs")
-        if not self.args.keep:
+        if not self.args.keep and not self.args.web_interface:
             self.stop_bridge()
             self.options["cleanup"] = True
             self.save_options()
@@ -819,6 +830,7 @@ def main():
     parser.add_argument("--hub-image", default="beszel-bridge-hub-dev:local")
     parser.add_argument("--hub-version", default=(ROOT / "beszel_hub/beszel_version").read_text().strip())
     parser.add_argument("--keep", action="store_true")
+    parser.add_argument("--web-interface", action="store_true", help="Verify managed setup, hot changes and ingress security in the real stack")
     parser.add_argument("--build", action="store_true", help="Build the Bridge and a Hub app pinned to --hub-version first")
     parser.add_argument("--report", type=Path)
     parser.add_argument("--capture-fixtures", type=Path, help="Save sanitized readonly API responses in a new version directory")
@@ -839,6 +851,12 @@ def main():
         lab.exercise()
         if args.prepare_screenshots:
             lab.prepare_screenshots()
+        if args.web_interface:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("bridge_web_verify", ROOT / "scripts/bridge-web-verify.py")
+            web_verify = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(web_verify)
+            web_verify.verify(lab)
         report = {"app_version": lab.docker("run", "--rm", "--entrypoint", "/usr/local/bin/bridge", args.image, "version"),
                   "hub_version": args.hub_version, "ha_image": HA_IMAGE,
                   "tested_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -849,6 +867,8 @@ def main():
                   "supervisor_validated": False, "remote_machine": "isolated HTTPS proxy topology; physical remote deployment not tested"}
         if args.keep:
             report["retained_environment"] = {"ha_url": lab.ha_url, "directory": str(lab.directory), "network": lab.tag, "containers": lab.containers}
+            if getattr(lab, "bridge_url", None):
+                report["retained_environment"]["bridge_url"] = lab.bridge_url
             report["screenshot_data"] = "synthetic hardware fixtures" if args.prepare_screenshots else "live Agent readings"
         if args.report:
             args.report.parent.mkdir(parents=True, exist_ok=True)

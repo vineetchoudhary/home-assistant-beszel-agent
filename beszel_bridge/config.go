@@ -17,31 +17,38 @@ import (
 )
 
 type Config struct {
-	Cleanup              bool            `json:"cleanup"`
-	HubURL               string          `json:"hub_url"`
-	HubEmail             string          `json:"hub_email"`
-	HubPassword          string          `json:"hub_password"`
-	HubCAFile            string          `json:"hub_ca_file"`
-	MQTTSource           string          `json:"mqtt_source"`
-	MQTTHost             string          `json:"mqtt_host"`
-	MQTTPort             int             `json:"mqtt_port"`
-	MQTTUsername         string          `json:"mqtt_username"`
-	MQTTPassword         string          `json:"mqtt_password"`
-	MQTTTLS              bool            `json:"mqtt_tls"`
-	MQTTCAFile           string          `json:"mqtt_ca_file"`
-	IncludeSystems       []string        `json:"include_systems"`
-	ExcludeSystems       []string        `json:"exclude_systems"`
-	Metrics              []string        `json:"metrics"`
-	GroupEntities        bool            `json:"group_entities"`
-	EnableAllEntities    bool            `json:"enable_all_entities"`
-	HistoryRetentionDays int             `json:"history_retention_days"`
-	PublishOnlyChanges   bool            `json:"publish_only_changes"`
-	PollInterval         int             `json:"poll_interval"`
-	StaleAfter           int             `json:"stale_after"`
-	DetailStaleAfter     int             `json:"detail_stale_after"`
-	DiskAggregateExclude []diskExclusion `json:"disk_aggregate_exclude"`
-	DiscoveryPrefix      string          `json:"discovery_prefix"`
-	HAStatusTopic        string          `json:"ha_status_topic"`
+	Cleanup              bool                       `json:"cleanup"`
+	HubURL               string                     `json:"hub_url"`
+	HubEmail             string                     `json:"hub_email"`
+	HubPassword          string                     `json:"hub_password"`
+	HubCAFile            string                     `json:"hub_ca_file"`
+	MQTTSource           string                     `json:"mqtt_source"`
+	MQTTHost             string                     `json:"mqtt_host"`
+	MQTTPort             int                        `json:"mqtt_port"`
+	MQTTUsername         string                     `json:"mqtt_username"`
+	MQTTPassword         string                     `json:"mqtt_password"`
+	MQTTTLS              bool                       `json:"mqtt_tls"`
+	MQTTCAFile           string                     `json:"mqtt_ca_file"`
+	HomeAssistantURL     string                     `json:"home_assistant_url"`
+	HomeAssistantToken   string                     `json:"home_assistant_token"`
+	HomeAssistantCAFile  string                     `json:"home_assistant_ca_file"`
+	IncludeSystems       []string                   `json:"include_systems"`
+	ExcludeSystems       []string                   `json:"exclude_systems"`
+	Metrics              []string                   `json:"metrics"`
+	GroupEntities        bool                       `json:"group_entities"`
+	EnableAllEntities    bool                       `json:"enable_all_entities"`
+	HistoryRetentionDays int                        `json:"history_retention_days"`
+	PublishOnlyChanges   bool                       `json:"publish_only_changes"`
+	PollInterval         int                        `json:"poll_interval"`
+	StaleAfter           int                        `json:"stale_after"`
+	DetailStaleAfter     int                        `json:"detail_stale_after"`
+	DiskAggregateExclude []diskExclusion            `json:"disk_aggregate_exclude"`
+	DiscoveryPrefix      string                     `json:"discovery_prefix"`
+	HAStatusTopic        string                     `json:"ha_status_topic"`
+	Profile              string                     `json:"profile,omitempty"`
+	Grouping             map[string]bool            `json:"grouping,omitempty"`
+	ComponentFilters     map[string]componentFilter `json:"component_filters,omitempty"`
+	SystemRules          map[string]systemRule      `json:"system_rules,omitempty"`
 }
 
 type diskExclusion struct {
@@ -52,9 +59,13 @@ type diskExclusion struct {
 var topicPart = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 var recordID = regexp.MustCompile(`^[a-z0-9]{15}$`)
 
+func defaultConfig() Config {
+	return Config{MQTTSource: "supervisor", MQTTPort: 1883, PollInterval: 30, PublishOnlyChanges: true,
+		DetailStaleAfter: 172800, DiscoveryPrefix: "homeassistant", HAStatusTopic: "homeassistant/status"}
+}
+
 func loadConfig(filename string) (Config, error) {
-	c := Config{MQTTSource: "supervisor", MQTTPort: 1883, PollInterval: 30, PublishOnlyChanges: true,
-		DiscoveryPrefix: "homeassistant", HAStatusTopic: "homeassistant/status"}
+	c := defaultConfig()
 	data, err := os.ReadFile(filename)
 	if err != nil {
 		return c, errors.New("cannot read configuration file")
@@ -62,84 +73,113 @@ func loadConfig(filename string) (Config, error) {
 	if err := json.Unmarshal(data, &c); err != nil {
 		return c, errors.New("configuration must be valid JSON")
 	}
-	return c, c.validate()
+	err = c.validate()
+	return c, err
 }
 
 func (c *Config) validate() error {
+	if err := c.validateSelections(); err != nil {
+		return err
+	}
 	u, err := url.Parse(c.HubURL)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return errors.New("hub_url must be an HTTP or HTTPS URL")
+		return invalidSetting("hub_url", "Enter an HTTP or HTTPS Hub URL, including its port if needed.")
 	}
 	if u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" {
-		return errors.New("hub_url must contain only an address and optional plain base path")
+		return invalidSetting("hub_url", "Hub URL must contain only an address and optional base path, without embedded credentials, query or fragment.")
 	}
 	if strings.Contains(u.Path, "..") || strings.Contains(u.Path, "/api/hassio_ingress/") {
-		return errors.New("hub_url must use the direct Hub endpoint, including its configured base path")
+		return invalidSetting("hub_url", "Use the direct Hub URL, including its base path, rather than a Home Assistant Ingress URL.")
 	}
 	c.HubURL = strings.TrimRight(c.HubURL, "/")
-	if c.HubEmail == "" || c.HubPassword == "" {
-		return errors.New("hub_email and hub_password are required")
+	if c.HomeAssistantURL != "" {
+		ha, err := url.Parse(c.HomeAssistantURL)
+		if err != nil || ha.Hostname() == "" || (ha.Scheme != "http" && ha.Scheme != "https") || ha.User != nil || ha.RawQuery != "" || ha.Fragment != "" || ha.RawPath != "" || strings.Contains(ha.Path, "..") || strings.Contains(ha.Path, "/api/hassio_ingress/") {
+			return invalidSetting("home_assistant_url", "Enter a direct HTTP or HTTPS Home Assistant URL, without embedded credentials, query, fragment or Ingress path.")
+		}
+		c.HomeAssistantURL = strings.TrimRight(c.HomeAssistantURL, "/")
+	}
+	if (c.HomeAssistantURL == "") != (c.HomeAssistantToken == "") {
+		field := "home_assistant_token"
+		if c.HomeAssistantURL == "" {
+			field = "home_assistant_url"
+		}
+		return invalidSetting(field, "Set both the Home Assistant URL and access token, or leave both blank.")
+	}
+	if c.HomeAssistantCAFile != "" && c.HomeAssistantURL == "" {
+		return invalidSetting("home_assistant_url", "Enter a Home Assistant URL when using a Home Assistant CA certificate.")
+	}
+	if c.HubEmail == "" {
+		return invalidSetting("hub_email", "Enter the Hub account email.")
+	}
+	if c.HubPassword == "" {
+		return invalidSetting("hub_password", "Enter the Hub account password.")
 	}
 	if c.PollInterval < 15 || c.PollInterval > 300 {
-		return errors.New("poll_interval must be between 15 and 300 seconds")
+		return invalidSetting("poll_interval", "Update interval must be between 15 and 300 seconds.")
 	}
 	if c.HistoryRetentionDays < 0 || c.HistoryRetentionDays > 365 {
-		return errors.New("history_retention_days must be 0 (Home Assistant default) or between 1 and 365 days")
+		return invalidSetting("history_retention_days", "History retention must be 0 for Home Assistant’s default, or between 1 and 365 days.")
 	}
 	minimumStale := max(180, 3*c.PollInterval)
 	if c.StaleAfter == 0 {
 		c.StaleAfter = minimumStale
 	}
 	if c.StaleAfter < minimumStale || c.StaleAfter > 86400 {
-		return fmt.Errorf("stale_after must be at least %d seconds and at most 86400", minimumStale)
+		return invalidSetting("stale_after", fmt.Sprintf("Reading expiry must be 0 for automatic, or between %d and 86400 seconds for this update interval.", minimumStale))
 	}
 	if c.DetailStaleAfter == 0 {
 		c.DetailStaleAfter = 172800
 	}
 	if c.DetailStaleAfter < 3600 || c.DetailStaleAfter > 31536000 {
-		return errors.New("detail_stale_after must be between 3600 and 31536000 seconds")
+		return invalidSetting("detail_stale_after", "Detail expiry must be between 3600 and 31536000 seconds.")
 	}
 	for _, exclusion := range c.DiskAggregateExclude {
 		if !recordID.MatchString(exclusion.System) || exclusion.Filesystem == "" || len(exclusion.Filesystem) > 1024 {
-			return errors.New("disk_aggregate_exclude requires a system ID and filesystem key")
+			return invalidSetting("disk_aggregate_exclude", "Each combined disk exclusion needs a valid 15-character system ID and a filesystem source key.")
 		}
 	}
 	if !topicPart.MatchString(c.DiscoveryPrefix) {
-		return errors.New("discovery_prefix must contain only letters, numbers, underscores or hyphens")
+		return invalidSetting("discovery_prefix", "Discovery prefix must contain only letters, numbers, underscores or hyphens.")
 	}
 	if c.HAStatusTopic == "" || strings.ContainsAny(c.HAStatusTopic, "+#\x00") {
-		return errors.New("ha_status_topic must be a specific MQTT topic")
+		return invalidSetting("ha_status_topic", "Home Assistant status topic must be a specific MQTT topic without wildcards.")
 	}
-	for _, id := range append(append([]string{}, c.IncludeSystems...), c.ExcludeSystems...) {
-		if !recordID.MatchString(id) {
-			return errors.New("system filters must contain 15-character Beszel record IDs")
+	for field, ids := range map[string][]string{"include_systems": c.IncludeSystems, "exclude_systems": c.ExcludeSystems} {
+		for _, id := range ids {
+			if !recordID.MatchString(id) {
+				return invalidSetting(field, "System lists must contain 15-character Beszel system IDs.")
+			}
 		}
 	}
 	for _, key := range c.Metrics {
 		if _, ok := metricDefinitions[key]; !ok && !metricFamilies[key] {
-			return fmt.Errorf("unsupported metric selection: %q", key)
+			return invalidSetting("metrics", "Choose only supported monitoring readings.")
 		}
 	}
-	for _, cert := range []string{c.HubCAFile, c.MQTTCAFile} {
+	for field, cert := range map[string]string{"hub_ca_file": c.HubCAFile, "mqtt_ca_file": c.MQTTCAFile, "home_assistant_ca_file": c.HomeAssistantCAFile} {
 		if cert != "" && (!filepath.IsAbs(cert) || !strings.HasPrefix(filepath.Clean(cert), "/ssl/")) {
-			return errors.New("CA files must be absolute paths inside /ssl")
+			return invalidSetting(field, "CA certificate files must use an absolute path under /ssl, such as /ssl/ca.pem.")
 		}
 	}
 	if c.MQTTSource != "supervisor" && c.MQTTSource != "manual" {
-		return errors.New("mqtt_source must be supervisor or manual")
+		return invalidSetting("mqtt_source", "Choose the Home Assistant broker or enter broker details.")
 	}
 	if c.MQTTSource == "manual" {
 		if c.MQTTHost == "" || strings.ContainsAny(c.MQTTHost, "/@?#\x00 ") {
-			return errors.New("mqtt_host must be a hostname or IP address")
+			return invalidSetting("mqtt_host", "Enter an MQTT hostname or IP address, without a scheme, path or port.")
 		}
 		if c.MQTTPort < 1 || c.MQTTPort > 65535 {
-			return errors.New("mqtt_port must be between 1 and 65535")
+			return invalidSetting("mqtt_port", "MQTT port must be between 1 and 65535.")
 		}
 	}
 	return nil
 }
 
 func (c Config) selected(id string) bool {
+	if rule, ok := c.SystemRules[id]; ok && rule.Enabled != nil {
+		return *rule.Enabled
+	}
 	for _, excluded := range c.ExcludeSystems {
 		if id == excluded {
 			return false
@@ -157,15 +197,16 @@ func (c Config) selected(id string) bool {
 }
 
 func (c Config) enabled(key string) bool {
-	if len(c.Metrics) == 0 {
-		return true
+	metrics := c.metricSelection()
+	if len(metrics) == 0 {
+		return c.Profile != "custom"
 	}
-	for _, metric := range c.Metrics {
+	for _, metric := range metrics {
 		if metric == key || metric == legacyFamilies[key] {
 			return true
 		}
 		// Grouped raw SMART attributes live on the disk's status entity.
-		if c.GroupEntities && key == "smart" && metric == "smart_attributes" {
+		if c.grouped("smart") && key == "smart" && metric == "smart_attributes" {
 			return true
 		}
 	}

@@ -103,14 +103,18 @@ type reading struct {
 }
 
 type telemetry struct {
-	cfg        Config
-	system     System
-	now        time.Time
-	readings   map[string]reading
-	components map[string]bool
-	complete   map[string]bool
-	issues     []error
-	known      map[string]bool
+	cfg              Config
+	system           System
+	now              time.Time
+	readings         map[string]reading
+	components       map[string]bool
+	complete         map[string]bool
+	issues           []error
+	known            map[string]bool
+	descriptions     map[string]componentDescription
+	excludedReadings map[string]reading
+	observedReadings map[string]reading
+	familyIssues     []familyIssue
 }
 
 func newTelemetry(c Config, system System, now time.Time) *telemetry {

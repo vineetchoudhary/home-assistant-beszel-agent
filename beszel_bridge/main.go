@@ -34,7 +34,7 @@ func execute() error {
 	flags := flag.NewFlagSet("bridge", flag.ContinueOnError)
 	filename := flags.String("config", "/data/options.json", "Configuration file")
 	dir := flags.String("data", "/data", "Private persistent data directory")
-	address := flags.String("listen", ":8099", "Internal liveness/status listener")
+	address := flags.String("listen", ":8099", "Internal web interface and liveness listener")
 	healthURL := flags.String("url", "http://127.0.0.1:8099/health", "Health URL")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -62,10 +62,6 @@ func execute() error {
 		}
 		return nil
 	}
-	c, err := loadConfig(*filename)
-	if err != nil {
-		return err
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if command == "run" || command == "cleanup" {
@@ -75,12 +71,14 @@ func execute() error {
 		}
 		defer unlock()
 	}
+	if command == "run" {
+		return runApplication(ctx, *filename, *dir, *address)
+	}
+	c, err := loadEffectiveConfig(*dir, *filename)
+	if err != nil {
+		return err
+	}
 	switch command {
-	case "run":
-		if c.Cleanup {
-			return cleanup(ctx, c, *dir)
-		}
-		return run(ctx, c, *dir, *address)
 	case "cleanup":
 		return cleanup(ctx, c, *dir)
 	case "check":

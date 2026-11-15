@@ -3,3 +3,5 @@ testdata
 *_test.go
 icon.png
 logo.png
+secrets/
+.env

@@ -29,7 +29,7 @@ func (b *telemetry) smartMetrics(result collectionResult) {
 			b.add("smart", id, "capacity", prefix+" capacity", strconv.FormatUint(capacity, 10), "B", "data_size", "measurement", source, ttl, true, false, nil)
 		}
 		status := disk.text("state")
-		if status == "" && b.cfg.GroupEntities {
+		if status == "" && b.cfg.grouped("smart") {
 			status = "UNKNOWN"
 		}
 		b.text("smart", id, "status", prefix+" status", status, source, ttl, true, false, attrs)
@@ -59,7 +59,7 @@ func (b *telemetry) smartMetrics(result collectionResult) {
 				continue
 			}
 			seen[identity] = true
-			if b.cfg.GroupEntities && b.cfg.enabled("smart_attributes") {
+			if b.cfg.grouped("smart") && b.cfg.enabled("smart_attributes") {
 				groupedAttributes = append(groupedAttributes, smartAttributeDetails(attribute))
 			}
 			attributeAttrs := metadata(attribute, "id", "n", "v", "w", "t", "rs", "wf")
@@ -75,7 +75,7 @@ func (b *telemetry) smartMetrics(result collectionResult) {
 		if raw, exists := disk["attributes"]; exists && string(raw) != "null" && attributes == nil {
 			b.scope("smart_attributes", false)
 		}
-		if b.cfg.GroupEntities && b.cfg.enabled("smart_attributes") {
+		if b.cfg.grouped("smart") && b.cfg.enabled("smart_attributes") {
 			attrs["smart_attributes"] = groupedAttributes
 		}
 		if hours, ok := disk.uint("hours"); ok && (hours > 0 || hoursSupported) && hours <= math.MaxUint64/3600 {
@@ -126,7 +126,7 @@ func (b *telemetry) containerMetrics(result, stats collectionResult) {
 		attrs := metadata(container, "name", "image", "ports")
 		attrs["container_id"] = id
 		status := container.text("status")
-		if status == "" && b.cfg.GroupEntities {
+		if status == "" && b.cfg.grouped("containers") {
 			status = "unknown"
 		}
 		b.text("containers", id, "status", prefix+" status", status, source, ttl, false, false, attrs)
@@ -175,7 +175,7 @@ func (b *telemetry) serviceMetrics(result collectionResult) {
 		prefix := "Service " + name
 		source := recordTime(service, "updated")
 		ttl := b.cfg.StaleAfter
-		if state, ok := service.uint("state"); b.cfg.GroupEntities && (!ok || state >= 6) {
+		if state, ok := service.uint("state"); b.cfg.grouped("services") && (!ok || state >= 6) {
 			b.text("services", id, "state", prefix+" state", "unknown", source, ttl, false, false, map[string]any{"service": name})
 		}
 		for _, entry := range []struct {

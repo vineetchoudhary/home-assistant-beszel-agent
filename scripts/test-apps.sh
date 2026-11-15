@@ -249,7 +249,14 @@ if [ "${DO_STATIC}" -eq 1 ]; then
 
         if grep -Eq '^ingress:[[:space:]]*true' "${app}/config.yaml"; then
             iport="$(sed -nE 's/^ingress_port:[[:space:]]*([0-9]+).*/\1/p' "${app}/config.yaml")"
-            if [ ! -f "${app}/ingress.conf" ]; then
+            if [ "${kind}" = "bridge" ]; then
+                grep -q '172.30.32.2' "${app}/application.go" \
+                    || { fail "${app}: web interface does not restrict access to Supervisor ingress"; ok=0; }
+                [ "${iport}" = "8099" ] \
+                    || { fail "${app}: ingress_port differs from the Bridge listener"; ok=0; }
+                [ -f "${app}/web/index.html" ] \
+                    || { fail "${app}: embedded web interface is missing"; ok=0; }
+            elif [ ! -f "${app}/ingress.conf" ]; then
                 fail "${app}: ingress: true but there is no ingress.conf"; ok=0
             else
                 grep -q '__HUB_BASE__' "${app}/ingress.conf" \
@@ -605,8 +612,15 @@ PROCENV
                     '.hub_url == "http://hub.invalid:8090" and .mqtt_source == "supervisor"' \
                     /data/options.json >/dev/null 2>&1 \
                     || { fail "${app}: Bridge options were not read from the Supervisor"; ok=0; }
+                docker exec "${cname}" jq -e \
+                    '.version == 1 and .legacy_imported == true and .config.hub_url == "http://hub.invalid:8090" and .config.profile == "full"' \
+                    /data/bridge-settings.json >/dev/null 2>&1 \
+                    || { fail "${app}: legacy options were not imported into managed settings"; ok=0; }
                 docker exec "${cname}" /usr/local/bin/bridge health >/dev/null 2>&1 \
                     || { fail "${app}: Bridge liveness failed while its Hub was unavailable"; ok=0; }
+                direct_status="$(docker exec "${cname}" curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8099/ 2>/dev/null)"
+                [ "${direct_status}" = "403" ] \
+                    || { fail "${app}: web interface accepted a request outside Ingress"; ok=0; }
             else
                 echo "${logs}" | grep -q "Hub URL: http://hub.invalid:8090" \
                     || { fail "${app}: hub_url was not read from the Supervisor API"; ok=0; }

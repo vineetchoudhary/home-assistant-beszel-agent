@@ -38,6 +38,16 @@ func (s *State) telemetryDiscovery(c Config, system System, entity ownedEntity) 
 }
 
 func (s *service) publishTelemetry(system System, b *telemetry) error {
+	b.descriptions = b.describeComponents(s.state)
+	b.excludedReadings = map[string]reading{}
+	b.observedReadings = map[string]reading{}
+	for key, r := range b.readings {
+		b.observedReadings[key] = r
+		if !b.componentAllowed(r.Family, r.Component) {
+			b.excludedReadings[key] = r
+			delete(b.readings, key)
+		}
+	}
 	b.groupReadings()
 	if s.state.ComponentMissing == nil {
 		s.state.ComponentMissing = map[string]time.Time{}
@@ -69,10 +79,16 @@ func (s *service) publishTelemetry(system System, b *telemetry) error {
 	groupedReady := map[string]bool{}
 	for _, topic := range topics {
 		entity := s.state.Topics[topic]
+		if !b.componentAllowed(entity.Family, entity.Component) {
+			if err := s.removeEntity(topic); err != nil {
+				return err
+			}
+			continue
+		}
 		if !s.cfg.enabled(entity.Family) && entity.Family != "diagnostics" {
 			continue
 		}
-		if _, primary, grouped := groupedPrimary(entity.Family, entity.Component); s.cfg.GroupEntities && grouped && entity.Metric != primary {
+		if _, primary, grouped := groupedPrimary(entity.Family, entity.Component); s.cfg.grouped(entity.Family) && grouped && entity.Metric != primary {
 			continue
 		}
 		if err := s.configMessage(topic, s.state.telemetryDiscovery(s.cfg, system, entity), entity); err != nil {
@@ -94,18 +110,16 @@ func (s *service) publishTelemetry(system System, b *telemetry) error {
 		}
 		groupedReady[entity.Metric] = available == "online"
 	}
-	if s.cfg.GroupEntities {
-		for _, topic := range topics {
-			entity := s.state.Topics[topic]
-			_, primary, grouped := groupedPrimary(entity.Family, entity.Component)
-			if !grouped || entity.Metric == primary || !groupedReady[primary] || !b.complete[entity.Family] {
-				continue
-			}
-			// Remove only this Bridge's replaced discovery after its summary was
-			// successfully published from a complete, fresh inventory.
-			if err := s.removeEntity(topic); err != nil {
-				return err
-			}
+	for _, topic := range topics {
+		entity := s.state.Topics[topic]
+		_, primary, grouped := groupedPrimary(entity.Family, entity.Component)
+		if !s.cfg.grouped(entity.Family) || !grouped || entity.Metric == primary || !groupedReady[primary] || !b.complete[entity.Family] {
+			continue
+		}
+		// Remove only this Bridge's replaced discovery after its summary was
+		// successfully published from a complete, fresh inventory.
+		if err := s.removeEntity(topic); err != nil {
+			return err
 		}
 	}
 	return s.reconcileComponents(system.ID, b)

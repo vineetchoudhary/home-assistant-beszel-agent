@@ -47,10 +47,10 @@ var groupedAttributeNames = map[string]map[string]string{
 }
 
 func (b *telemetry) groupReadings() {
-	if !b.cfg.GroupEntities {
-		return
-	}
 	for key, r := range b.readings {
+		if !b.cfg.grouped(r.Family) {
+			continue
+		}
 		_, primary, grouped := groupedPrimary(r.Family, r.Component)
 		if !grouped || key == primary {
 			continue

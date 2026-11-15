@@ -1,5 +1,7 @@
 # Bridge setup screenshots
 
+`web-overview-dark.jpg` shows the earlier, detailed Bridge web interface through a simulated Ingress path, with Hub 0.21.2 and Home Assistant 2026.10.1 in the disposable lab. The full-page browser capture is 1187 × 1099 pixels. The dark/light background, text and primary button colors were compared with the actual official Hub UI, and its Inter font and wordmark are bundled locally. The screenshot uses controlled hardware fixtures and contains no production data. This does not establish actual Supervisor installation or authentication acceptance. The current simplified Bridge/Settings interface needs a fresh browser capture; this image is retained as historical validation evidence.
+
 The expanded-monitoring screenshots were captured from the real Home Assistant 2026.10.1 browser UI with Hub 0.21.1, Mosquitto, the Bridge and a live Beszel Agent in an isolated local test environment. The Bridge app/release pins remain unchanged.
 
 The extra filesystem, SMART disks, GPU and other hardware examples come from [synthetic monitoring fixtures](../../../beszel_bridge/testdata/expanded/monitoring.json), injected through the authenticated Hub test proxy. They verify publication, discovery, entity settings and rendering. They do not validate physical SMART hardware or installation through Home Assistant OS/Supervisor.

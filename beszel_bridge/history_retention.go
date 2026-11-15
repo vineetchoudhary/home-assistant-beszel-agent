@@ -16,8 +16,7 @@ func (s *service) applyHistoryRetention(ctx context.Context) {
 	if s.state.HistoryKeepDays == days && !last.IsZero() && !now.Before(last) && now.Sub(last) < 24*time.Hour {
 		return
 	}
-	address, token := supervisorCoreAPI()
-	count, err := purgeRegisteredEntityHistory(ctx, address, token, s.ownedEntityUniqueIDs(), days)
+	count, err := manageConfiguredEntities(ctx, s.cfg, s.ownedEntityUniqueIDs(), false, days)
 	if err == nil && count == 0 {
 		// Discovery may still be registering the first entities. Retry next poll.
 		return

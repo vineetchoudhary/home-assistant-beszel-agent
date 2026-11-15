@@ -65,7 +65,7 @@ func (s *service) publishReading(root string, r reading) error {
 	}
 	comparison := cloneAttrs(r.Attributes)
 	delete(comparison, "source_timestamp")
-	if _, primary, grouped := groupedPrimary(r.Family, r.Component); s.cfg.GroupEntities && grouped && primary == r.Key {
+	if _, primary, grouped := groupedPrimary(r.Family, r.Component); s.cfg.grouped(r.Family) && grouped && primary == r.Key {
 		// These describe the source of grouped values. Their actual values are
 		// kept in every published snapshot, but alone do not change that snapshot.
 		delete(comparison, "attribute_timestamps")

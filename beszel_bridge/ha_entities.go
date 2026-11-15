@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,8 +25,7 @@ func (s *service) enableEntities(ctx context.Context) {
 	if !s.cfg.EnableAllEntities {
 		return
 	}
-	address, token := supervisorCoreAPI()
-	count, err := enableRegisteredEntities(ctx, address, token, s.ownedEntityUniqueIDs())
+	count, err := manageConfiguredEntities(ctx, s.cfg, s.ownedEntityUniqueIDs(), true, 0)
 	if err != nil {
 		if s.entityEnableWarning != err.Error() {
 			slog.Warn("Cannot enable existing Home Assistant entities; retrying on the next poll", "reason", err)
@@ -46,15 +46,16 @@ func (s *service) ownedEntityUniqueIDs() map[string]bool {
 			continue
 		}
 		system := entity.System
+		config := s.cfg.forSystem(system)
 		if system == "" {
 			system = "bridge"
 		} else if !s.cfg.selected(system) {
 			continue
 		} else if entity.Definition != nil {
-			if entity.Family != "diagnostics" && !s.cfg.enabled(entity.Family) {
+			if entity.Family != "diagnostics" && !config.enabled(entity.Family) {
 				continue
 			}
-		} else if _, metric := metricDefinitions[entity.Metric]; metric && !s.cfg.enabled(entity.Metric) {
+		} else if _, metric := metricDefinitions[entity.Metric]; metric && !config.enabled(entity.Metric) {
 			continue
 		}
 		owned[s.state.Namespace+"_"+system+"_"+entity.Metric] = true
@@ -73,6 +74,25 @@ func supervisorCoreAPI() (string, string) {
 	return address, os.Getenv("SUPERVISOR_TOKEN")
 }
 
+func homeAssistantAPI(c Config) (string, string) {
+	if c.HomeAssistantURL == "" {
+		return supervisorCoreAPI()
+	}
+	address := strings.TrimRight(c.HomeAssistantURL, "/") + "/api/websocket"
+	address = strings.Replace(address, "http://", "ws://", 1)
+	address = strings.Replace(address, "https://", "wss://", 1)
+	return address, c.HomeAssistantToken
+}
+
+func manageConfiguredEntities(ctx context.Context, c Config, owned map[string]bool, enable bool, keepDays int) (int, error) {
+	address, token := homeAssistantAPI(c)
+	tlsSettings, err := tlsConfig(c.HomeAssistantCAFile)
+	if err != nil {
+		return 0, err
+	}
+	return manageRegisteredEntitiesTLS(ctx, address, token, owned, enable, keepDays, tlsSettings)
+}
+
 func enableRegisteredEntities(ctx context.Context, address, token string, owned map[string]bool) (int, error) {
 	return manageRegisteredEntities(ctx, address, token, owned, true, 0)
 }
@@ -85,8 +105,12 @@ func purgeRegisteredEntityHistory(ctx context.Context, address, token string, ow
 }
 
 func manageRegisteredEntities(ctx context.Context, address, token string, owned map[string]bool, enable bool, keepDays int) (int, error) {
+	return manageRegisteredEntitiesTLS(ctx, address, token, owned, enable, keepDays, nil)
+}
+
+func manageRegisteredEntitiesTLS(ctx context.Context, address, token string, owned map[string]bool, enable bool, keepDays int, tlsSettings *tls.Config) (int, error) {
 	if token == "" {
-		return 0, errors.New("the app's Home Assistant API access through Supervisor is required")
+		return 0, errors.New("Home Assistant API access is required; configure its URL and access token or use Supervisor access")
 	}
 	u, err := url.Parse(address)
 	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -94,13 +118,13 @@ func manageRegisteredEntities(ctx context.Context, address, token string, owned 
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second, TLSClientConfig: tlsSettings}
 	connection, response, err := dialer.DialContext(ctx, address, nil)
 	if response != nil && response.Body != nil {
 		defer response.Body.Close()
 	}
 	if err != nil {
-		return 0, errors.New("cannot connect to Home Assistant's API through Supervisor")
+		return 0, errors.New("cannot connect to Home Assistant's API")
 	}
 	defer connection.Close()
 	stop := context.AfterFunc(ctx, func() { _ = connection.Close() })
@@ -136,7 +160,7 @@ func manageRegisteredEntities(ctx context.Context, address, token string, owned 
 		return 0, err
 	}
 	if auth.Type != "auth_ok" {
-		return 0, errors.New("Home Assistant API authentication failed; check the app's API access")
+		return 0, errors.New("Home Assistant API authentication failed; check the access token or Supervisor API access")
 	}
 	sequence := 0
 	command := func(kind string, fields map[string]any, result any) error {

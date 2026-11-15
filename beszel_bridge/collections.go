@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
@@ -21,6 +22,7 @@ type collectionJob struct {
 	key      string
 	interval time.Duration
 	fetch    func(context.Context) collectionResult
+	families []string
 }
 
 // Paginated inventories are authoritative only if every page and record agrees.
@@ -165,7 +167,7 @@ func (s *service) expandedTelemetry(ctx context.Context, system System, sample *
 		if !selected {
 			return
 		}
-		jobs = append(jobs, collectionJob{key: prefix + collection, interval: interval, fetch: func(ctx context.Context) collectionResult { return s.hub.records(ctx, collection, system.ID) }})
+		jobs = append(jobs, collectionJob{key: prefix + collection, interval: interval, families: families, fetch: func(ctx context.Context) collectionResult { return s.hub.records(ctx, collection, system.ID) }})
 	}
 	add("smart_devices", slow, "smart", "smart_attributes")
 	add("containers", 0, "containers")
@@ -175,15 +177,15 @@ func (s *service) expandedTelemetry(ctx context.Context, system System, sample *
 	add("alerts", 0, "alerts")
 	add("system_details", slow, "system_info")
 	if s.cfg.enabled("containers") {
-		jobs = append(jobs, collectionJob{key: prefix + "container_stats", fetch: func(ctx context.Context) collectionResult {
+		jobs = append(jobs, collectionJob{key: prefix + "container_stats", families: []string{"containers"}, fetch: func(ctx context.Context) collectionResult {
 			return s.hub.recent(ctx, "container_stats", system.ID, "type='1m'")
 		}})
 	}
 	if s.cfg.enabled("alerts") {
-		jobs = append(jobs, collectionJob{key: prefix + "alerts_history", fetch: func(ctx context.Context) collectionResult { return s.hub.recent(ctx, "alerts_history", system.ID, "") }})
+		jobs = append(jobs, collectionJob{key: prefix + "alerts_history", families: []string{"alerts"}, fetch: func(ctx context.Context) collectionResult { return s.hub.recent(ctx, "alerts_history", system.ID, "") }})
 	}
 	if s.cfg.enabled("cpu") || s.cfg.enabled("memory") || s.cfg.enabled("network") || s.cfg.enabled("disk_io") {
-		jobs = append(jobs, collectionJob{key: prefix + "peaks", interval: slow, fetch: func(ctx context.Context) collectionResult {
+		jobs = append(jobs, collectionJob{key: prefix + "peaks", families: []string{"cpu", "memory", "network", "disk_io"}, interval: slow, fetch: func(ctx context.Context) collectionResult {
 			peak, err := s.hub.sample(ctx, system.ID, "10m")
 			result := collectionResult{Complete: err == nil, Err: err}
 			if peak != nil {
@@ -194,7 +196,7 @@ func (s *service) expandedTelemetry(ctx context.Context, system System, sample *
 		}})
 	}
 	if s.cfg.enabled("package_updates") && len(array(obj(system.Raw["info"])["pu"])) > 0 {
-		jobs = append(jobs, collectionJob{key: prefix + "package_updates", interval: 5 * time.Minute, fetch: func(ctx context.Context) collectionResult {
+		jobs = append(jobs, collectionJob{key: prefix + "package_updates", families: []string{"package_updates"}, interval: 5 * time.Minute, fetch: func(ctx context.Context) collectionResult {
 			var raw json.RawMessage
 			err := s.hub.get(ctx, "/api/beszel/package-updates?"+url.Values{"system": {system.ID}}.Encode(), &raw)
 			if err != nil {
@@ -211,6 +213,20 @@ func (s *service) expandedTelemetry(ctx context.Context, system System, sample *
 	get := func(key string) collectionResult { return results[prefix+key] }
 	for _, job := range jobs {
 		result := results[job.key]
+		if result.Err != nil {
+			code, message := "fetch_failed", "This metric collection could not be read from the Hub."
+			var api *apiError
+			if errors.As(result.Err, &api) {
+				if api.Status == 403 {
+					code, message = "permission_denied", "The Hub account does not have permission to read this collection."
+				} else if api.Status == 404 {
+					code, message = "unsupported", "This collection is not available on the connected Hub."
+				}
+			}
+			for _, family := range job.families {
+				b.familyIssues = append(b.familyIssues, familyIssue{Family: family, Collection: strings.TrimPrefix(job.key, prefix), Code: code, Message: message})
+			}
+		}
 		if result.Err != nil && !optionalUnsupported(result.Err) {
 			b.issues = append(b.issues, result.Err)
 		}

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -57,6 +56,7 @@ type service struct {
 	collections         map[string]collectionResult
 	entityEnableWarning string
 	historyPurgeWarning string
+	monitor             *runtimeMonitor
 }
 
 func (s *service) diagnostics(info HubInfo) error {
@@ -145,6 +145,9 @@ func (s *service) sync(ctx context.Context) error {
 	inventory, err := s.hub.systems(ctx)
 	if err != nil {
 		return err
+	}
+	if s.monitor != nil {
+		s.monitor.inventory(inventory.Systems, s.cfg, inventory.Complete)
 	}
 	if err = s.diagnostics(info); err != nil {
 		return err
@@ -252,6 +255,9 @@ func (s *service) noteIssue(scope string, err error) {
 }
 
 func (s *service) syncSystem(ctx context.Context, system System) error {
+	globalConfig := s.cfg
+	s.cfg = globalConfig.forSystem(system.ID)
+	defer func() { s.cfg = globalConfig }()
 	for _, key := range []string{"system_status", "connectivity"} {
 		domain := "sensor"
 		if key == "connectivity" {
@@ -312,6 +318,14 @@ func (s *service) syncSystem(ctx context.Context, system System) error {
 		}
 		value, exists := values[key]
 		topic := s.state.discoveryTopic("sensor", system.ID, key)
+		if !s.cfg.originalComponentAllowed(key) {
+			if _, known := s.state.Topics[topic]; known {
+				if err = s.removeEntity(topic); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		// Optional readings are discovered only after actual capability evidence.
 		_, known := s.state.Topics[topic]
 		if !exists && !known {
@@ -335,7 +349,11 @@ func (s *service) syncSystem(ctx context.Context, system System) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if err = s.publishTelemetry(system, expanded); err != nil {
+	err = s.publishTelemetry(system, expanded)
+	if s.monitor != nil {
+		s.monitor.record(system, values, created, sample, expanded, s.state, err)
+	}
+	if err != nil {
 		return err
 	}
 	issues = append(issues, expanded.issues...)
@@ -351,10 +369,11 @@ func (s *service) reconcile(present map[string]bool, now time.Time, complete boo
 			continue
 		}
 		selector := entity.Metric
+		config := s.cfg.forSystem(entity.System)
 		if entity.Family != "" {
 			selector = entity.Family
 		}
-		remove := !s.cfg.selected(entity.System) || (entity.Metric != "system_status" && entity.Metric != "connectivity" && selector != "diagnostics" && !s.cfg.enabled(selector))
+		remove := !s.cfg.selected(entity.System) || !config.originalComponentAllowed(entity.Metric) || (entity.Metric != "system_status" && entity.Metric != "connectivity" && selector != "diagnostics" && !config.enabled(selector))
 		if present[entity.System] {
 			delete(s.state.MissingSince, entity.System)
 		} else {
@@ -399,19 +418,12 @@ func (s *service) reconcile(present map[string]bool, now time.Time, complete boo
 	return s.state.save(s.dir)
 }
 
-func run(ctx context.Context, c Config, dir, address string) error {
-	h := &health{status: healthStatus{Alive: true}}
-	listener, err := net.Listen("tcp", address)
-	if err != nil {
-		return errors.New("cannot bind Bridge health endpoint")
-	}
-	server := &http.Server{Handler: http.HandlerFunc(h.serve), ReadHeaderTimeout: 5 * time.Second}
-	defer server.Close()
-	go func() { _ = server.Serve(listener) }()
+func runCollector(ctx context.Context, c Config, dir string, h *health, monitor *runtimeMonitor, refresh <-chan struct{}) error {
 	hub, err := newHub(c)
 	if err != nil {
 		return err
 	}
+	defer hub.client.CloseIdleConnections()
 	state, err := loadState(dir)
 	if err != nil {
 		return err
@@ -433,7 +445,7 @@ func run(ctx context.Context, c Config, dir, address string) error {
 		if attemptErr != nil {
 			h.update(func(status *healthStatus) { status.Error = attemptErr.Error() })
 			slog.Warn("Bridge setup is waiting", "reason", attemptErr)
-			if !pause(ctx, backoff) {
+			if !retryPause(ctx, backoff, refresh) {
 				break
 			}
 			backoff = min(5*time.Minute, backoff*2)
@@ -444,7 +456,7 @@ func run(ctx context.Context, c Config, dir, address string) error {
 		if attemptErr != nil {
 			h.update(func(status *healthStatus) { status.Error = attemptErr.Error() })
 			slog.Warn("Bridge setup is waiting", "reason", attemptErr)
-			if !pause(ctx, backoff) {
+			if !retryPause(ctx, backoff, refresh) {
 				break
 			}
 			backoff = min(5*time.Minute, backoff*2)
@@ -452,13 +464,18 @@ func run(ctx context.Context, c Config, dir, address string) error {
 		}
 		backoff = 5 * time.Second
 		pub := mqttPublisher{client: client}
-		s := &service{cfg: c, dir: dir, hub: hub, state: state, pub: pub, health: h, now: time.Now, published: map[string]string{}}
+		s := &service{cfg: c, dir: dir, hub: hub, state: state, pub: pub, health: h, now: time.Now, published: map[string]string{}, monitor: monitor}
 		ticker := time.NewTicker(time.Duration(c.PollInterval) * time.Second)
 		loop := true
 		for loop {
 			select {
 			case <-ctx.Done():
 				loop = false
+			case <-refresh:
+				if client.IsConnectionOpen() {
+					s.resetPublicationCache()
+					s.poll(ctx)
+				}
 			case <-events:
 				// Events coalesce while a sync is running. Read the current
 				// connection so an older disconnect cannot hide a reconnect.
@@ -510,7 +527,7 @@ func (s *service) poll(ctx context.Context) {
 		}
 	}
 }
-func pause(ctx context.Context, duration time.Duration) bool {
+func retryPause(ctx context.Context, duration time.Duration, refresh <-chan struct{}) bool {
 	timer := time.NewTimer(duration)
 	defer timer.Stop()
 	select {
@@ -518,6 +535,8 @@ func pause(ctx context.Context, duration time.Duration) bool {
 		return false
 	case <-timer.C:
 		return true
+	case <-refresh:
+		return ctx.Err() == nil
 	}
 }
 
