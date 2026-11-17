@@ -144,7 +144,7 @@ function check(name, label, help, checked) { return `<div class="check-row"><inp
 function selectField(name,label,options,help="", config=draft) { return `<div class="field"><label for="f-${name}">${label}</label><select name="${name}" id="f-${name}">${options.map(([v,l]) => `<option value="${esc(v)}" ${String(config[name] ?? "") === String(v) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>${help ? `<p class="help">${help}</p>` : ""}</div>`; }
 
 function connectionsForm() {
-  return `<section class="form-section"><div class="section-intro"><h2>Beszel Hub</h2></div><div class="form-grid">${field("hub_url","Hub URL","For example, http://192.168.1.10:8090.","url",true)}${field("hub_email","Email","","email")}${field("hub_password","Password","","password")}</div></section><section class="form-section"><div class="section-intro"><h2>MQTT broker</h2><p>Use the same broker as Home Assistant.</p></div>${accessMode === "ingress" ? `<div class="form-grid">${selectField("mqtt_source","Broker",[["supervisor","Use Home Assistant broker"],["manual","Enter broker details"]])}</div>` : ""}<div id="manual-mqtt" ${draft.mqtt_source !== "manual" ? "hidden" : ""}><div class="form-grid">${field("mqtt_host","Host")}${field("mqtt_port","Port","","number")}${field("mqtt_username","Username")}${field("mqtt_password","Password","","password")}</div><div class="check-list">${check("mqtt_tls","Use TLS","Usually uses port 8883.",draft.mqtt_tls)}</div></div></section>`;
+  return `<section class="form-section"><div class="section-intro"><h2>Beszel Hub</h2></div><div class="form-grid">${field("hub_url","Hub URL","For example, http://192.168.1.10:8090.","url",true)}${field("hub_email","Email","","email")}${field("hub_password","Password","","password")}</div></section><section class="form-section"><div class="section-intro"><h2>MQTT broker</h2><p>Use the same broker as Home Assistant.</p></div>${accessMode === "ingress" ? `<div class="form-grid">${selectField("mqtt_source","Broker",[["supervisor","Use Home Assistant broker"],["manual","Enter broker details"]])}</div>` : '<input type="hidden" name="mqtt_source" value="manual">'}<div id="manual-mqtt" ${accessMode !== "standalone" && draft.mqtt_source !== "manual" ? "hidden" : ""}><div class="form-grid">${field("mqtt_host","Host")}${field("mqtt_port","Port","","number")}${field("mqtt_username","Username")}${field("mqtt_password","Password","","password")}</div><div class="check-list">${check("mqtt_tls","Use TLS","Usually uses port 8883.",draft.mqtt_tls)}</div></div></section>`;
 }
 
 function customMetrics(c, name = "metric") {
@@ -163,7 +163,7 @@ function monitoringForm() {
 function advancedForm() {
   const section = (title, body) => `<details class="advanced-section"><summary>${title}</summary><div class="advanced-body">${body}</div></details>`;
   return section("Certificates and saved credentials",`<div class="form-grid">${field("hub_ca_file","Hub CA certificate","Optional PEM file under /ssl.","text",true)}${field("mqtt_ca_file","MQTT CA certificate","Optional PEM file under /ssl.","text",true)}</div><div class="check-list">${check("clear_mqtt_password","Clear saved MQTT password","For a broker with no password.",draft.clear_mqtt_password)}</div>`)
-    + (accessMode === "standalone" ? section("Home Assistant API (optional)",`<p class="help panel-body">Only needed to enable existing optional entities or manage their history.</p><div class="form-grid">${field("home_assistant_url","Home Assistant URL","For example, http://homeassistant:8123.","url",true)}${field("home_assistant_token","Access token","Use an administrator’s long-lived access token.","password",true)}${field("home_assistant_ca_file","CA certificate","Optional PEM file under /ssl.","text",true)}</div><div class="check-list">${check("clear_home_assistant_token","Clear saved access token","Also clear the URL and CA file to disconnect.",draft.clear_home_assistant_token)}</div>`) : "")
+    + (accessMode === "standalone" || draft.home_assistant_url || draft.home_assistant_ca_file || saved.home_assistant_token_set ? section("Home Assistant API (optional)",`<p class="help panel-body">Only needed to enable existing optional entities or manage their history.</p><div class="form-grid">${field("home_assistant_url","Home Assistant URL","For example, http://homeassistant:8123.","url",true)}${field("home_assistant_token","Access token","Use an administrator’s long-lived access token.","password",true)}${field("home_assistant_ca_file","CA certificate","Optional PEM file under /ssl.","text",true)}</div><div class="check-list">${check("clear_home_assistant_token","Clear saved access token","Also clear the URL and CA file to disconnect.",draft.clear_home_assistant_token)}</div>`) : "")
     + section("Entity options and history",`<div class="check-list">${check("enable_all_entities","Enable optional entities","Entities you disabled yourself stay disabled.",draft.enable_all_entities)}${["smart","containers","services"].map(f => check(`group-${f}`,`Group ${familyName(f)} details`,"Keep details as attributes of one status entity.",grouped(draft,f))).join("")}</div><div class="form-grid">${field("history_retention_days","History retention (days)","0 uses Home Assistant’s default. 1–365 permanently deletes older Bridge history.","number")}</div>`)
     + section("Component filters",filterEditor(draft.component_filters))
     + section("Publishing and freshness",`<div class="check-list">${check("publish_only_changes","Publish only changed readings","Reduces repeated MQTT messages and history writes.",draft.publish_only_changes)}</div><div class="form-grid">${field("poll_interval","Update interval (seconds)","15–300. Default: 30.","number")}${field("stale_after","Reading expiry (seconds)","0 chooses automatically.","number")}${field("detail_stale_after","Detail expiry (seconds)","Default: 172800 (48 hours).","number")}</div>`)
@@ -219,6 +219,13 @@ function clearFormErrors(form) {
   if (!form) return;
   $$(".form-error,.field-error",form).forEach(el => el.remove());
   $$("[aria-invalid]",form).forEach(el => { el.removeAttribute("aria-invalid"); el.removeAttribute("aria-describedby"); });
+}
+
+
+function lockForm(form) {
+  const controls = $$("input,select,textarea,button",form).map(el => ({el,disabled:el.disabled}));
+  controls.forEach(({el}) => { el.disabled = true; });
+  return () => controls.forEach(({el,disabled}) => { el.disabled = disabled; });
 }
 
 function validateNumbers(form) {
@@ -357,6 +364,7 @@ async function maintenance(action) {
 document.addEventListener("click", async event => {
   const target = event.target.closest("[data-action]"); if (!target || (busy && !["accept-confirm","cancel-confirm"].includes(target.dataset.action))) return;
   const action = target.dataset.action;
+  let unlockForm = () => {};
   if (action === "accept-confirm" || action === "cancel-confirm") { const {resolve} = modalContext; closeModal(); resolve(action === "accept-confirm"); return; }
   try {
     if (action === "logout") {
@@ -383,6 +391,7 @@ document.addEventListener("click", async event => {
       clearFormErrors($("#settings-form")); validateNumbers($("#settings-form"));
       captureDraft(); busy = true; target.disabled = true; target.textContent = "Testing…";
       $("#test-results").hidden = true;
+      unlockForm = lockForm($("#settings-form"));
       const result = await api("test",{method:"POST",body:JSON.stringify(requestFor(draft))});
       const el = $("#test-results"); el.hidden = false; el.innerHTML = Object.entries(result).map(([name,r]) => `<div class="test-result ${r.ok ? "" : "fail"}"><strong>${name === "hub" ? "Beszel Hub" : name === "home_assistant" ? "Home Assistant" : "MQTT"}: </strong>${esc(r.message)}</div>`).join("");
       target.textContent = "Test connections";
@@ -395,8 +404,8 @@ document.addEventListener("click", async event => {
       row.setAttribute("aria-expanded","true");
       row.insertAdjacentHTML("afterend",`<tr class="reason-row"><td colspan="5"><div class="reading-detail"><div><h3>Why this status?</h3><p>${esc(e.reason)}</p>${e.related ? `<p>Parent entity: ${esc(e.related)}</p>` : ""}<code>${esc(e.code)}</code></div><div><h3>Source timestamp</h3><p>${esc(timeText(e.source_timestamp))}</p><p class="help">Freshness limit: ${duration(e.expiry)}</p></div><div><h3>Reading identifier</h3><p>${esc(e.key)}</p>${e.optional ? '<p class="help">Optional in Home Assistant by default. Enable it in the MQTT integration if needed.</p>' : ""}</div></div></td></tr>`);
     }
-  } catch (err) { if (action === "test-connections") { showFormError(err,$("#settings-form")); target.textContent = "Test connections"; } else toast(err.message,true); }
-  finally { busy = false; target.disabled = false; }
+  } catch (err) { unlockForm(); if (action === "test-connections") { showFormError(err,$("#settings-form")); target.textContent = "Test connections"; } else toast(err.message,true); }
+  finally { unlockForm(); busy = false; target.disabled = false; }
 });
 
 document.addEventListener("input", event => {
@@ -438,6 +447,7 @@ document.addEventListener("submit", async event => {
   if (!["settings-form","system-form"].includes(event.target.id)) return;
   event.preventDefault(); if (busy) return;
   const isSystem = event.target.id === "system-form";
+  let unlockForm = () => {};
   const submit = $("button[type=submit]",event.target);
   busy = true; submit.disabled = true; submit.textContent = "Applying…";
   try {
@@ -445,6 +455,7 @@ document.addEventListener("submit", async event => {
     let config;
     if (isSystem) { captureSystem(); config = clone(saved.config); config.system_rules ||= {}; config.system_rules[modalContext.id] = modalContext.rule; }
     else { captureDraft(); config = draft; }
+    unlockForm = lockForm(event.target);
     const response = await saveConfiguration(config);
     if (!response) return;
     const wasSetup = !state.configured;
@@ -453,8 +464,8 @@ document.addEventListener("submit", async event => {
     if (wasSetup) { page = "overview"; location.hash = "overview"; }
     render(); toast(state.paused ? "Settings saved. Monitoring stays paused until you resume it." : "Settings applied. The Bridge is syncing with your selection.");
   } catch (err) {
-    showFormError(err,event.target);
-  } finally { busy = false; submit.disabled = false; submit.textContent = isSystem ? "Save changes" : state?.configured ? "Save changes" : "Connect"; }
+    unlockForm(); showFormError(err,event.target);
+  } finally { unlockForm(); busy = false; submit.disabled = false; submit.textContent = isSystem ? "Save changes" : state?.configured ? "Save changes" : "Connect"; }
 });
 
 document.addEventListener("keydown", event => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); if (session && state.configured) { location.hash = "readings"; setTimeout(() => $("#reading-search")?.focus(),0); } return; } if ((event.key === "Enter" || event.key === " ") && event.target.matches(".reading-row")) { event.preventDefault(); event.target.click(); } });

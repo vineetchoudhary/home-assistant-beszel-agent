@@ -256,3 +256,55 @@ test('import problems remain visible and blocked storage still prevents repeats 
   b.w.location.hash='settings';await b.settle();
   assert.ok(b.doc.querySelector('#content').textContent.includes(warning));
 });
+
+
+test('standalone setup exposes manual broker details when importing Supervisor settings',async t=>{
+  const original=config();
+  const a=await app({hash:'#settings',mode:'standalone',settings:original});t.after(a.close);
+  assert.equal(a.doc.querySelector('#manual-mqtt').hidden,false);
+  assert.equal(a.doc.querySelector('[name=mqtt_source]').value,'manual');
+  a.doc.querySelector('[name=mqtt_host]').value='mqtt.example.test';
+  const request=await save(a);
+  assert.equal(request.config.mqtt_source,'manual');
+  assert.equal(request.config.mqtt_host,'mqtt.example.test');
+  assert.equal(request.config.hub_url,original.hub_url);
+  assert.deepEqual(request.config.system_rules,original.system_rules);
+});
+
+test('an imported direct Home Assistant API connection remains editable in the app',async t=>{
+  const a=await app({hash:'#settings',mode:'ingress'});t.after(a.close);
+  assert.ok(a.doc.querySelector('[name=home_assistant_url]'));
+  change(a,'[name=clear_home_assistant_token]',true);
+  a.doc.querySelector('[name=home_assistant_url]').value='';
+  const request=await save(a);
+  assert.equal(request.config.home_assistant_url,'');
+  assert.equal(request.clear_home_assistant_token,true);
+});
+
+
+test('connection fields stay locked until a save or test finishes',async t=>{
+  const a=await app({hash:'#settings'});t.after(a.close);
+  const form=a.doc.getElementById('settings-form'),email=form.querySelector('[name=hub_email]');
+  const testButton=form.querySelector('[data-action=test-connections]');
+  testButton.click();
+  assert.equal(email.disabled,true,'a connection test must describe the displayed values');
+  await a.settle();
+  assert.equal(email.disabled,false);
+  form.requestSubmit();
+  assert.equal(email.disabled,true,'a pending save must not discard newly typed input');
+  await a.settle();
+  assert.equal(email.disabled,false);
+  assert.equal(a.doc.querySelector('[name=hub_email]').disabled,false);
+  assert.deepEqual(a.errors,[]);
+});
+
+test('failed tests restore editable controls before showing the field error',async t=>{
+  const message='Enter an MQTT host.';
+  const a=await app({hash:'#settings',failure:{endpoint:'test',response:{error:message,code:'invalid_settings',fields:{mqtt_host:message}}}});t.after(a.close);
+  a.doc.querySelector('[data-action=test-connections]').click();
+  await a.settle();
+  const host=a.doc.querySelector('[name=mqtt_host]');
+  assert.equal(host.disabled,false);
+  assert.equal(a.doc.querySelector('[name=hub_email]').disabled,false);
+  assert.equal(a.doc.querySelector('.form-error').textContent,message);
+});

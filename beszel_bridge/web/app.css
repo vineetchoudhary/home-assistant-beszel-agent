@@ -16,7 +16,7 @@
 #login-error { color: var(--destructive, #dc2626); margin: 0; }
 
 /* Keep the default view focused on connections and system selection. */
-.bridge-content { max-width: 1100px; margin: 0 auto; }
+.bridge-content { width: 100%; }
 .bridge-content > .panel { margin-bottom: 20px; }
 .bridge-content > .notice { margin-bottom: 20px; }
 .bridge-content > .section-gap { margin: 16px 0 20px; }
@@ -28,7 +28,7 @@
 .bridge-help { text-align: center; padding: 5px 0 16px; }
 .bridge-help a, .back-link { text-decoration: underline; text-underline-offset: 3px; }
 .back-link { display: inline-block; color: var(--muted); font-size: 13px; margin-bottom: 20px; }
-.simple-settings { max-width: 760px; margin: 0 auto 24px; padding: 28px; overflow: visible; }
+.simple-settings { width: 100%; margin: 0 0 24px; padding: 28px; overflow: visible; }
 .simple-settings > .page-heading { margin-bottom: 28px; }
 .simple-settings > .notice { margin-bottom: 24px; }
 .simple-settings .form-section { padding-bottom: 24px; margin-bottom: 24px; border-bottom: 1px solid var(--border); }
