@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
@@ -29,6 +30,14 @@ func (a *application) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
+		}
+		if r.URL.Path == "/status" {
+			host, _, _ := net.SplitHostPort(r.RemoteAddr)
+			local := net.ParseIP(host).IsLoopback()
+			if !local && !a.statusAuthorized(r) {
+				writeError(w, &actionError{403, "request_rejected", "Open the Bridge web interface to view connection status."})
+				return
+			}
 		}
 		a.health.serve(w, r)
 		return
@@ -73,6 +82,13 @@ func (a *application) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	assets, _ := fs.Sub(webFiles, "web")
 	http.FileServer(http.FS(assets)).ServeHTTP(w, r)
+}
+
+func (a *application) statusAuthorized(r *http.Request) bool {
+	if a.access != nil {
+		return a.access.authenticated(r)
+	}
+	return a.trusted(r)
 }
 
 func writeJSON(w http.ResponseWriter, value any) {
@@ -203,6 +219,11 @@ func (a *application) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.mu.Lock()
+		if request.Revision != a.settings.Revision {
+			a.mu.Unlock()
+			writeError(w, &actionError{409, "revision_conflict", "Settings changed in another session. Reload before testing connections."})
+			return
+		}
 		c := a.candidateLocked(request)
 		a.mu.Unlock()
 		if err := c.validate(); err != nil {
@@ -295,15 +316,22 @@ func testConnections(ctx context.Context, c Config) map[string]connectionResult 
 		}
 		mqttResult <- connectionResult{true, "MQTT broker connected. No test messages were published."}
 	}()
-	results := map[string]connectionResult{"hub": <-hubResult, "mqtt": <-mqttResult}
+	var haResult chan connectionResult
 	if c.HomeAssistantURL != "" {
-		// An empty ownership set reads the registry without enabling entities or
-		// requesting Recorder cleanup.
-		_, err := manageConfiguredEntities(ctx, c, map[string]bool{}, false, 0)
-		results["home_assistant"] = connectionResult{true, "Home Assistant API connected. No entities were changed."}
-		if err != nil {
-			results["home_assistant"] = connectionResult{false, err.Error()}
-		}
+		haResult = make(chan connectionResult, 1)
+		go func() {
+			// An empty ownership set reads the registry without changing entities.
+			_, err := manageConfiguredEntities(ctx, c, map[string]bool{}, false, 0)
+			if err != nil {
+				haResult <- connectionResult{false, err.Error()}
+				return
+			}
+			haResult <- connectionResult{true, "Home Assistant API connected. No entities were changed."}
+		}()
+	}
+	results := map[string]connectionResult{"hub": <-hubResult, "mqtt": <-mqttResult}
+	if haResult != nil {
+		results["home_assistant"] = <-haResult
 	}
 	return results
 }

@@ -136,6 +136,14 @@ func (s *State) save(dir string) error {
 	}
 	return nil
 }
+
+func (s *State) removeManifest(dir string) error {
+	if err := os.Remove(filepath.Join(dir, "bridge-state.json")); err != nil && !os.IsNotExist(err) {
+		return errors.New("cannot remove Bridge discovery manifest")
+	}
+	return nil
+}
+
 func (s *State) root() string { return "beszel_bridge/" + s.Namespace }
 func (s *State) owns(topic string) bool {
 	return strings.HasPrefix(topic, s.DiscoveryPrefix+"/sensor/"+s.Namespace+"_") || strings.HasPrefix(topic, s.DiscoveryPrefix+"/binary_sensor/"+s.Namespace+"_")

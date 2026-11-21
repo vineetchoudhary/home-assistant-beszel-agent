@@ -48,6 +48,22 @@ type runtimeMonitor struct {
 	systems map[string]systemView
 }
 
+func (m *runtimeMonitor) clear() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.systems = nil
+}
+
+func (m *runtimeMonitor) pruneMissing(owned map[string]bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, system := range m.systems {
+		if system.Status == "missing" && !owned[id] {
+			delete(m.systems, id)
+		}
+	}
+}
+
 func profileName(c Config) string {
 	if c.Profile != "" {
 		return c.Profile

@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -32,14 +30,13 @@ type health struct {
 
 func (h *health) update(f func(*healthStatus)) { h.mu.Lock(); defer h.mu.Unlock(); f(&h.status) }
 func (h *health) serve(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	if r.URL.Path != "/health" && r.URL.Path != "/status" {
-		http.NotFound(w, r)
-		return
-	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	_ = json.NewEncoder(w).Encode(h.status)
+	if r.URL.Path == "/health" {
+		writeJSON(w, map[string]bool{"alive": h.status.Alive})
+		return
+	}
+	writeJSON(w, h.status)
 }
 
 type service struct {
@@ -116,6 +113,7 @@ func (s *service) configMessage(topic string, payload any, entity ownedEntity) e
 	if _, ok := s.state.Topics[topic]; !ok {
 		s.state.Topics[topic] = entity
 		if err = s.state.save(s.dir); err != nil {
+			delete(s.state.Topics, topic)
 			return err
 		}
 	}
@@ -415,7 +413,18 @@ func (s *service) reconcile(present map[string]bool, now time.Time, complete boo
 			delete(s.collections, key)
 		}
 	}
-	return s.state.save(s.dir)
+	for id := range s.state.MissingSince {
+		if !remaining[id] {
+			delete(s.state.MissingSince, id)
+		}
+	}
+	if err := s.state.save(s.dir); err != nil {
+		return err
+	}
+	if s.monitor != nil && complete {
+		s.monitor.pruneMissing(remaining)
+	}
+	return nil
 }
 
 func runCollector(ctx context.Context, c Config, dir string, h *health, monitor *runtimeMonitor, refresh <-chan struct{}) error {
@@ -432,6 +441,7 @@ func runCollector(ctx context.Context, c Config, dir string, h *health, monitor 
 	backoff := 5 * time.Second
 	for ctx.Err() == nil {
 		info, attemptErr := hub.info(ctx)
+		h.update(func(status *healthStatus) { status.HubConnected = attemptErr == nil })
 		var mqttConfig Config
 		if attemptErr == nil {
 			mqttConfig, attemptErr = resolveMQTT(ctx, c)
@@ -548,6 +558,9 @@ func cleanup(ctx context.Context, c Config, dir string) error {
 	if state.Namespace == "" {
 		return errors.New("no Bridge discovery manifest exists")
 	}
+	if len(state.Topics) == 0 {
+		return state.removeManifest(dir)
+	}
 	mqttConfig, err := resolveMQTT(ctx, c)
 	if err != nil {
 		return err
@@ -565,6 +578,9 @@ func cleanup(ctx context.Context, c Config, dir string) error {
 		return err
 	}
 	for topic := range state.Topics {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
 		if err = state.removeEntity(pub, dir, topic); err != nil {
 			return err
 		}
@@ -574,7 +590,7 @@ func cleanup(ctx context.Context, c Config, dir string) error {
 			return err
 		}
 	}
-	if err = os.Remove(filepath.Join(dir, "bridge-state.json")); err != nil {
+	if err = state.removeManifest(dir); err != nil {
 		return err
 	}
 	slog.Info("Removed this Bridge's discovery; next start will establish its Hub identity")

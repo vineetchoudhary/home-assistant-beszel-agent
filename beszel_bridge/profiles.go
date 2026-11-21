@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -15,11 +16,12 @@ type componentFilter struct {
 }
 
 type systemRule struct {
-	Enabled          *bool                      `json:"enabled,omitempty"`
-	Profile          string                     `json:"profile,omitempty"`
-	Metrics          []string                   `json:"metrics,omitempty"`
-	Grouping         map[string]bool            `json:"grouping,omitempty"`
-	ComponentFilters map[string]componentFilter `json:"component_filters,omitempty"`
+	Enabled            *bool                      `json:"enabled,omitempty"`
+	Profile            string                     `json:"profile,omitempty"`
+	Metrics            []string                   `json:"metrics,omitempty"`
+	Grouping           map[string]bool            `json:"grouping,omitempty"`
+	ComponentFilters   map[string]componentFilter `json:"component_filters,omitempty"`
+	ExcludedComponents []string                   `json:"excluded_components,omitempty"`
 }
 
 type profileDefinition struct {
@@ -90,6 +92,7 @@ func (c Config) grouped(family string) bool {
 
 func (c Config) forSystem(id string) Config {
 	rule, ok := c.SystemRules[id]
+	c.excludedComponents = rule.ExcludedComponents
 	if !ok {
 		return c
 	}
@@ -183,6 +186,12 @@ func (c Config) validateSelections() error {
 			}
 			return invalidSetting("system_rules."+id+".component_filters", err.Error())
 		}
+		for _, component := range rule.ExcludedComponents {
+			family, identity, _ := strings.Cut(component, ":")
+			if !metricFamilies[family] || identity == "" || strings.ContainsRune(identity, '\x00') {
+				return invalidSetting("system_rules."+id+".excluded_components", "Select components from the system's component list.")
+			}
+		}
 	}
 	return nil
 }
@@ -235,6 +244,9 @@ func componentDescriptionFor(family, component, name string, attrs map[string]an
 func (c Config) componentSelected(component componentDescription) bool {
 	if component.Identity == "" {
 		return true
+	}
+	if slices.Contains(c.excludedComponents, component.ID) {
+		return false
 	}
 	filter := c.ComponentFilters[component.Family]
 	matches := func(patterns []string) bool {

@@ -87,6 +87,16 @@ func TestStandaloneAuthenticationAndSessions(t *testing.T) {
 	if w := authRequest(a, "GET", "/api/session", "", "", cookie, ""); w.Code != 200 || !strings.Contains(w.Body.String(), a.csrf) {
 		t.Fatal("session cannot access UI")
 	}
+	a.health.update(func(status *healthStatus) { status.Error = "private-hub-address" })
+	if w := authRequest(a, "GET", "/health", "", "", nil, ""); w.Code != 200 || strings.Contains(w.Body.String(), "private-hub-address") {
+		t.Fatal("the public liveness route exposed private diagnostics")
+	}
+	if w := authRequest(a, "GET", "/status", "", "", nil, ""); w.Code != 403 {
+		t.Fatal("the standalone status route skipped sign-in", w.Code)
+	}
+	if w := authRequest(a, "GET", "/status", "", "", cookie, ""); w.Code != 200 {
+		t.Fatal("the signed-in client could not read its status", w.Code)
+	}
 	if w := authRequest(a, "PUT", "/api/settings", `{}`, "wrong", cookie, ""); w.Code != 403 {
 		t.Fatal("authenticated mutation skipped CSRF")
 	}

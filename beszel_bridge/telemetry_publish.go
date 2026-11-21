@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"reflect"
 	"sort"
 	"time"
@@ -52,7 +53,7 @@ func (s *service) publishTelemetry(system System, b *telemetry) error {
 	if s.state.ComponentMissing == nil {
 		s.state.ComponentMissing = map[string]time.Time{}
 	}
-	dirty := false
+	var updatedTopics map[string]ownedEntity
 	// Persist ownership of the entire new batch before publishing any retained
 	// discovery. This avoids both orphan topics and one flash write per sensor.
 	for _, r := range b.readings {
@@ -60,12 +61,17 @@ func (s *service) publishTelemetry(system System, b *telemetry) error {
 		entity := ownedEntity{System: system.ID, Metric: r.Key, Family: r.Family, Component: r.Component, Definition: &definition}
 		topic := s.state.discoveryTopic(definition.Domain, system.ID, r.Key)
 		if previous, exists := s.state.Topics[topic]; !exists || !reflect.DeepEqual(previous, entity) {
-			s.state.Topics[topic] = entity
-			dirty = true
+			if updatedTopics == nil {
+				updatedTopics = maps.Clone(s.state.Topics)
+			}
+			updatedTopics[topic] = entity
 		}
 	}
-	if dirty {
+	if updatedTopics != nil {
+		previous := s.state.Topics
+		s.state.Topics = updatedTopics
 		if err := s.state.save(s.dir); err != nil {
+			s.state.Topics = previous
 			return err
 		}
 	}

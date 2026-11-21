@@ -49,6 +49,7 @@ type Config struct {
 	Grouping             map[string]bool            `json:"grouping,omitempty"`
 	ComponentFilters     map[string]componentFilter `json:"component_filters,omitempty"`
 	SystemRules          map[string]systemRule      `json:"system_rules,omitempty"`
+	excludedComponents   []string
 }
 
 type diskExclusion struct {
@@ -166,9 +167,14 @@ func (c *Config) validate() error {
 		return invalidSetting("mqtt_source", "Choose the Home Assistant broker or enter broker details.")
 	}
 	if c.MQTTSource == "manual" {
-		if c.MQTTHost == "" || strings.ContainsAny(c.MQTTHost, "/@?#\x00 ") {
+		host := c.MQTTHost
+		if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") && strings.Contains(host, ":") {
+			host = host[1 : len(host)-1]
+		}
+		if host == "" || strings.ContainsAny(host, "/@?#[]%\\\x00 \t\r\n") || (strings.Contains(host, ":") && net.ParseIP(host) == nil) {
 			return invalidSetting("mqtt_host", "Enter an MQTT hostname or IP address, without a scheme, path or port.")
 		}
+		c.MQTTHost = host
 		if c.MQTTPort < 1 || c.MQTTPort > 65535 {
 			return invalidSetting("mqtt_port", "MQTT port must be between 1 and 65535.")
 		}

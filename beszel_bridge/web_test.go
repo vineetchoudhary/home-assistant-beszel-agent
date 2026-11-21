@@ -246,6 +246,38 @@ func TestComponentFilterPublicationAndAvailabilityReasons(t *testing.T) {
 	if m.snapshot(healthStatus{HubConnected: true, MQTTConnected: true}, true, false)[0].Status != "missing" {
 		t.Fatal("complete missing inventory lacks explanation")
 	}
+	m.pruneMissing(map[string]bool{b.system.ID: true})
+	if len(m.snapshot(healthStatus{}, true, false)) != 1 {
+		t.Fatal("missing system disappeared before its discovery was removed")
+	}
+	m.pruneMissing(nil)
+	if len(m.snapshot(healthStatus{}, true, false)) != 0 {
+		t.Fatal("removed system remained in the overview")
+	}
+}
+
+func TestExactComponentExclusionPreservesInheritedFilters(t *testing.T) {
+	c := testConfig()
+	id := "sys000000000001"
+	c.ComponentFilters = map[string]componentFilter{"containers": {Exclude: []string{"backup-*"}}}
+	c.SystemRules = map[string]systemRule{id: {ExcludedComponents: []string{"containers:app[1]"}}}
+	if err := c.validate(); err != nil {
+		t.Fatal(err)
+	}
+	component := func(id, name string) componentDescription {
+		return componentDescriptionFor("containers", "containers:"+id, name, nil)
+	}
+	selected := c.forSystem(id)
+	if selected.componentSelected(component("app[1]", "App")) || selected.componentSelected(component("other", "backup-weekly")) {
+		t.Fatal("the exact ID and inherited filter should both apply")
+	}
+	if !selected.componentSelected(component("app1", "app[1]")) || !c.componentSelected(component("app[1]", "App")) {
+		t.Fatal("exact exclusion affected a matching name, glob or another system")
+	}
+	c.ComponentFilters["containers"] = componentFilter{Exclude: []string{"nightly-*"}}
+	if !c.forSystem(id).componentSelected(component("other", "backup-weekly")) || c.forSystem(id).componentSelected(component("other", "nightly-run")) {
+		t.Fatal("component selection stopped inheriting changes to name filters")
+	}
 }
 
 func TestComponentSourceNameWinsOverDerivedPropertyLabels(t *testing.T) {
@@ -284,6 +316,7 @@ func TestIdentityChangesRequirePreviousDiscoveryCleanup(t *testing.T) {
 	dir := t.TempDir()
 	state, _ := loadState(dir)
 	_ = state.initialize(HubInfo{Key: "previous-Hub-key"}, c.DiscoveryPrefix, brokerAddress(c))
+	state.Topics[state.discoveryTopic("sensor", "bridge", "hub_version")] = ownedEntity{Metric: "hub_version"}
 	_ = state.save(dir)
 	a := newApplication(ctx, dir, managedSettings{Version: 1, Revision: 1, Config: c})
 	next := cloneConfig(c)
@@ -299,6 +332,48 @@ func TestIdentityChangesRequirePreviousDiscoveryCleanup(t *testing.T) {
 	still, _ := loadState(dir)
 	if still.Namespace != state.Namespace || still.DiscoveryPrefix != c.DiscoveryPrefix {
 		t.Fatal("rejected switch changed ownership")
+	}
+}
+
+func TestBrokerCorrectionWithoutDiscovery(t *testing.T) {
+	ctx := context.Background()
+	c := testConfig()
+	dir := t.TempDir()
+	state, err := loadState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.initialize(HubInfo{Key: "previous-Hub-key"}, c.DiscoveryPrefix, brokerAddress(c)); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.save(dir); err != nil {
+		t.Fatal(err)
+	}
+	a := newApplication(ctx, dir, managedSettings{Version: 1, Revision: 1, Config: c, Paused: true})
+	next := c
+	next.MQTTHost = "working-broker"
+	if err := a.apply(ctx, settingsRequest{Revision: 1, Config: next}); err != nil {
+		t.Fatal("failed first-time connection prevented broker correction", err)
+	}
+	settings, err := loadSettings(dir, "")
+	if err != nil || settings.Config.MQTTHost != next.MQTTHost || settings.Revision != 2 {
+		t.Fatal("corrected broker settings were not saved", err)
+	}
+	state, err = loadState(dir)
+	if err != nil || state.Namespace != "" {
+		t.Fatal("empty manifest still blocks the new broker", err)
+	}
+}
+
+func TestConnectionTestRequiresCurrentSettingsRevision(t *testing.T) {
+	a := newApplication(context.Background(), t.TempDir(), managedSettings{Revision: 2, Config: testConfig()})
+	body, err := json.Marshal(settingsRequest{Revision: 1, Config: testConfig()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := webRequest(a, "POST", "/api/test", string(body), "172.30.32.2:1234", a.csrf)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"revision_conflict"`) {
+		t.Fatal("stale form could test the current saved credentials", w.Code, w.Body.String())
 	}
 }
 

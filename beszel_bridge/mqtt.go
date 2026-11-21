@@ -21,7 +21,7 @@ func resolveMQTT(ctx context.Context, c Config) (Config, error) {
 	}
 	token := os.Getenv("SUPERVISOR_TOKEN")
 	if token == "" {
-		return c, errors.New("Supervisor MQTT service is unavailable; configure mqtt_source: manual or install the broker app")
+		return c, errors.New("Supervisor MQTT service is unavailable. Choose Enter broker details or install the MQTT broker app.")
 	}
 	base := os.Getenv("BESZEL_BRIDGE_SUPERVISOR_URL")
 	if base == "" {

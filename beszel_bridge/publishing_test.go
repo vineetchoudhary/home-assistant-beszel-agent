@@ -211,6 +211,35 @@ func TestDiscoveryChangesAndRemovalRefreshReadings(t *testing.T) {
 	}
 }
 
+func TestDiscoveryWaitsForManifestOnEveryAttempt(t *testing.T) {
+	l := newPublicationLab(t)
+	s := l.s
+	dir := s.dir
+	blocked := filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(blocked, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.dir = blocked
+	topic := s.state.discoveryTopic("sensor", "bridge", "hub_version")
+	for range 2 {
+		if err := s.configMessage(topic, map[string]string{"name": "Hub version"}, ownedEntity{Metric: "hub_version"}); err == nil {
+			t.Fatal("diagnostic discovery bypassed a failed ownership write")
+		}
+		if err := s.publishTelemetry(l.system, l.telemetry(1024, nil)); err == nil {
+			t.Fatal("telemetry discovery bypassed a failed ownership write")
+		}
+		if len(s.state.Topics) != 0 || len(l.p.messages) != 0 {
+			t.Fatal("failed persist left a partial manifest or published a message")
+		}
+	}
+	s.dir = dir
+	l.publish(t, 1024, nil)
+	stored, err := loadState(dir)
+	if err != nil || len(stored.Topics) != 2 || len(l.p.messages) == 0 {
+		t.Fatal("recovery did not persist and publish both new readings", err)
+	}
+}
+
 func TestPublishingEveryPollOptOutAndReduction(t *testing.T) {
 	counts := map[bool]int{}
 	for _, enabled := range []bool{false, true} {

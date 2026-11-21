@@ -70,11 +70,7 @@ func runApplication(ctx context.Context, legacy, dir, address string) error {
 		if err := settings.save(dir); err != nil {
 			return err
 		}
-		if cleanupErr == nil {
-			return nil
-		}
-		// The old Configuration form is gone. A failed legacy cleanup must
-		// leave its replacement UI available so the owner can correct/retry it.
+		// Keep the web interface running so the owner can retry or resume.
 	}
 	a := newApplication(ctx, dir, settings)
 	a.access = access
@@ -184,7 +180,13 @@ func (a *application) apply(ctx context.Context, request settingsRequest) error 
 	}
 	old := a.settings.Config
 	identityChanged := old.HubURL != candidate.HubURL || old.DiscoveryPrefix != candidate.DiscoveryPrefix || old.MQTTSource != candidate.MQTTSource || old.MQTTHost != candidate.MQTTHost || old.MQTTPort != candidate.MQTTPort || old.MQTTTLS != candidate.MQTTTLS
-	if state.Namespace != "" && identityChanged {
+	if identityChanged && state.Namespace != "" && len(state.Topics) == 0 {
+		// Failed first-time setups can have an identity without any discovery.
+		// They can move to a working broker without reaching the failed one.
+		if err := state.removeManifest(a.dir); err != nil {
+			return err
+		}
+	} else if identityChanged && state.Namespace != "" {
 		// A different address can still be the same Hub and broker. Verify that
 		// before requiring discovery cleanup, without changing the manifest.
 		verification := errors.New("connection identity could not be verified")
@@ -214,6 +216,9 @@ func (a *application) apply(ctx context.Context, request settingsRequest) error 
 	next.Notice = ""
 	if err := next.save(a.dir); err != nil {
 		return err
+	}
+	if identityChanged {
+		a.monitor.clear()
 	}
 	a.settings = next
 	return nil

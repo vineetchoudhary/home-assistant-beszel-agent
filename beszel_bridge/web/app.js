@@ -17,7 +17,7 @@ const ago = value => {
 const duration = value => value >= 86400 ? `${Math.round(value / 86400 * 10) / 10} days` : value >= 3600 ? `${Math.round(value / 3600 * 10) / 10} hours` : `${value}s`;
 let session, saved, state, draft, page = "overview", dirty = false, busy = false;
 let readingFilter = {system:"", search:"", status:"all", limit:150};
-let modalContext = null, toastTimer, polling, accessMode = "ingress";
+let modalContext = null, toastTimer, polling, pollPending = false, accessMode = "ingress";
 const importNoticeText = "Your existing settings were imported. Manage all Bridge settings here from now on.";
 const importNoticeKey = "beszel-bridge-import-notice-seen";
 let importNoticeSeen = false;
@@ -73,7 +73,7 @@ function updateChrome() {
   const healthy = state.configured && !state.paused && state.health.hub_connected && state.health.mqtt_connected;
   const label = !state.configured ? "Setup required" : state.paused ? "Monitoring paused" : healthy ? "Bridge online" : "Waiting for connection";
   status.className = `badge ${healthy ? "green" : "amber"}`; status.textContent = label;
-  $("#refresh-button").hidden = !state.configured;
+  $("#refresh-button").hidden = !state.configured || state.paused;
   $("#nav-count").textContent = state.systems.length;
   $("#last-updated").textContent = state.health.last_sync ? `Last sync ${ago(state.health.last_sync)}` : "";
   $("#version").textContent = `v${session.version}`;
@@ -111,7 +111,7 @@ function overviewPage() {
 
 function systemTable(systems) {
   if (!systems.length) return `<div class="empty"><h2>Waiting for systems</h2><p>Systems shared with your Hub account will appear here.</p></div>`;
-  return `<div class="table-wrap"><table><thead><tr><th>System</th><th>Status</th><th>Profile</th><th></th></tr></thead><tbody>${systems.map(s => `<tr><td><div class="system-name"><span class="system-icon">${icon("server")}</span><strong>${esc(s.name)}</strong></div></td><td>${badge(!s.enabled ? "Excluded" : s.status === "up" ? "Online" : titleCase(s.status),!s.enabled ? "neutral" : s.status === "up" ? "green" : "amber")}</td><td class="cell-muted">${esc(profile(s.profile).name)}</td><td class="right">${button("system","Edit","small",`data-system="${esc(s.id)}" aria-label="Edit ${esc(s.name)}"`)}</td></tr>`).join("")}</tbody></table></div>`;
+  return `<div class="table-wrap system-table"><table><thead><tr><th>System</th><th>Status</th><th>Profile</th><th></th></tr></thead><tbody>${systems.map(s => `<tr><td><div class="system-name"><span class="system-icon">${icon("server")}</span><strong>${esc(s.name)}</strong></div></td><td>${badge(!s.enabled ? "Excluded" : s.status === "up" ? "Online" : titleCase(s.status),!s.enabled ? "neutral" : s.status === "up" ? "green" : "amber")}</td><td class="cell-muted">${esc(profile(s.profile).name)}</td><td class="right">${button("system","Edit","small",`data-system="${esc(s.id)}" aria-label="Edit ${esc(s.name)}"`)}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
 
@@ -124,14 +124,18 @@ function readingRows() {
   const query = readingFilter.search.toLowerCase();
   const all = state.systems.filter(s => !readingFilter.system || s.id === readingFilter.system).flatMap(s => (s.entities || []).map(e => ({...e, system:s.name, systemID:s.id})));
   const filtered = all.filter(e => (!query || `${e.name} ${e.key} ${e.system} ${e.reason}`.toLowerCase().includes(query)) && (readingFilter.status === "all" || (readingFilter.status === "attention" ? needsAttention(e) : readingFilter.status === "filtered" ? e.code.endsWith("_filtered") : e.code === readingFilter.status)));
-  const rows = filtered.slice(0,readingFilter.limit).map(e => `<tr class="reading-row" data-action="reading-detail" data-system="${esc(e.systemID)}" data-key="${esc(e.key)}" tabindex="0" role="button" aria-label="Explain ${esc(e.name)}"><td class="reading-name"><strong>${esc(e.name)}${e.optional ? `<span class="optional-label">OPTIONAL IN HA</span>` : ""}</strong><small>${esc(e.system)} · ${esc(familyName(e.family))}</small></td><td class="reading-value">${e.value ? esc(e.value) + (e.unit ? ` <span class="muted">${esc(e.unit)}</span>` : "") : "<span class=muted>—</span>"}</td><td>${reasonBadge(e)}</td><td class="cell-muted no-wrap">${ago(e.source_timestamp)}</td><td class="right cell-muted">⌄</td></tr>`).join("");
+  const rows = filtered.slice(0,readingFilter.limit).map(e => `<tr class="reading-row" data-action="reading-detail" data-system="${esc(e.systemID)}" data-key="${esc(e.key)}" tabindex="0" role="button" aria-expanded="false" aria-label="Explain ${esc(e.name)}"><td class="reading-name"><strong>${esc(e.name)}${e.optional ? `<span class="optional-label">OPTIONAL IN HA</span>` : ""}</strong><small>${esc(e.system)} · ${esc(familyName(e.family))}</small></td><td class="reading-value">${e.value ? esc(e.value) + (e.unit ? ` <span class="muted">${esc(e.unit)}</span>` : "") : "<span class=muted>—</span>"}</td><td>${reasonBadge(e)}</td><td class="cell-muted no-wrap">${ago(e.source_timestamp)}</td><td class="right cell-muted">⌄</td></tr>`).join("");
   return {rows:rows || `<tr><td colspan="5"><div class="empty"><h2>No matching readings</h2><p>Try another system or filter. Families without capability evidence appear as collection notices above.</p></div></td></tr>`, count:filtered.length};
+}
+
+function readingPagination(count) {
+  return `<span id="reading-count">${Math.min(readingFilter.limit,count)} of ${count} readings</span>${count > readingFilter.limit ? button("load-readings","Show more","small") : "<span>Availability here describes the Bridge source</span>"}`;
 }
 
 function readingsPage() {
   const issues = state.systems.filter(s => !readingFilter.system || s.id === readingFilter.system).flatMap(s => (s.issues || []).map(i => ({...i, system:s.name})));
   const r = readingRows();
-  return `<a class="back-link" href="#overview">← Bridge</a>` + heading("", "Reading status", "Select a reading to see why it is unavailable.", `<a class="button" href="api/diagnostics" download>${icon("download")} Download diagnostics</a>`) + `<div class="toolbar"><input id="reading-search" type="search" placeholder="Search readings, systems or reasons…" aria-label="Search readings" value="${esc(readingFilter.search)}"><select id="reading-system" aria-label="Filter system"><option value="">All systems</option>${state.systems.map(s => `<option value="${esc(s.id)}" ${readingFilter.system === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select><select id="reading-status" aria-label="Filter availability">${[["all","All readings"],["attention","Need attention"],["available","Available"],["filtered","Filtered out"],["grouped","Grouped"]].map(([v,l]) => `<option value="${v}" ${readingFilter.status === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>${issues.length ? `<div class="issue-grid">${issues.map(i => `<div class="issue-card"><strong>${esc(i.system)} · ${esc(familyName(i.family))}</strong><p>${esc(i.message)}</p></div>`).join("")}</div>` : ""}${panel("Source readings", "Click a reading for its source timestamp and availability explanation", `<div class="table-wrap"><table><thead><tr><th>Reading</th><th>Latest value</th><th>Source availability</th><th>Source age</th><th></th></tr></thead><tbody id="reading-body">${r.rows}</tbody></table></div><div class="table-footer"><span id="reading-count">${Math.min(readingFilter.limit,r.count)} of ${r.count} readings</span>${r.count > readingFilter.limit ? button("load-readings","Show more","small") : "<span>Availability here describes the Bridge source</span>"}</div>`)}<p class="help section-gap">“Optional in HA” means the entity is disabled by default in Home Assistant. This view does not read your Home Assistant entity registry or its current enable state. Grouped readings are attributes of a status entity.</p>`;
+  return `<a class="back-link" href="#overview">← Bridge</a>` + heading("", "Reading status", "Select a reading to see why it is unavailable.", `<a class="button" href="api/diagnostics" download>${icon("download")} Download diagnostics</a>`) + `<div class="toolbar"><input id="reading-search" type="search" placeholder="Search readings, systems or reasons…" aria-label="Search readings" value="${esc(readingFilter.search)}"><select id="reading-system" aria-label="Filter system"><option value="">All systems</option>${state.systems.map(s => `<option value="${esc(s.id)}" ${readingFilter.system === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select><select id="reading-status" aria-label="Filter availability">${[["all","All readings"],["attention","Need attention"],["available","Available"],["filtered","Filtered out"],["grouped","Grouped"]].map(([v,l]) => `<option value="${v}" ${readingFilter.status === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>${issues.length ? `<div class="issue-grid">${issues.map(i => `<div class="issue-card"><strong>${esc(i.system)} · ${esc(familyName(i.family))}</strong><p>${esc(i.message)}</p></div>`).join("")}</div>` : ""}${panel("Source readings", "Click a reading for its source timestamp and availability explanation", `<div class="table-wrap"><table><thead><tr><th>Reading</th><th>Latest value</th><th>Source availability</th><th>Source age</th><th></th></tr></thead><tbody id="reading-body">${r.rows}</tbody></table></div><div class="table-footer" id="reading-pagination">${readingPagination(r.count)}</div>`)}<p class="help section-gap">“Optional in HA” means the entity is disabled by default in Home Assistant. This view does not read your Home Assistant entity registry or its current enable state. Grouped readings are attributes of a status entity.</p>`;
 }
 
 function field(name, label, help = "", type = "text", full = false, config = draft) {
@@ -203,7 +207,12 @@ function captureDraft() {
   if ($("#aggregate-editor",form)) draft.disk_aggregate_exclude = $$("[data-aggregate]",form).map(block => ({system:$("[data-aggregate-system]",block).value.trim(),filesystem:$("[data-aggregate-filesystem]",block).value.trim()}));
 }
 
-function markDirty() { dirty = true; if ($("#save-hint")) $("#save-hint").textContent = "You have unsaved changes"; $('[data-action="discard"]')?.removeAttribute("hidden"); }
+function markDirty() {
+  dirty = true;
+  $("#save-hint").textContent = "You have unsaved changes";
+  $('[data-action="discard"]').hidden = false;
+  $("#test-results").hidden = true;
+}
 function requestFor(config) {
   const c = clone(config), clear = !!c.clear_mqtt_password, clearHA = !!c.clear_home_assistant_token;
   delete c.clear_mqtt_password; delete c.clear_home_assistant_token;
@@ -262,6 +271,7 @@ function formField(form, field) {
   }
   if (field.startsWith("grouping")) { const family = ["smart","containers","services"].includes(field.split(".")[1]) ? field.split(".")[1] : "smart"; return $(`[name="${system ? "system-group-" : "group-"}${family}"]`,form); }
   if (field.startsWith("disk_aggregate_exclude")) return $("[data-aggregate-system]",form) || $("[data-action=add-aggregate]",form);
+  if (system && field === "excluded_components") return $("[data-component-id]",form);
   if (field === "metrics") return $(system ? "[name=system-profile]" : "[name=profile]",form);
   if (field === "system_rules") return $(system ? "[name=system-profile]" : "[name=include_systems]",form);
   return null;
@@ -313,10 +323,8 @@ async function saveConfiguration(config) {
 }
 
 async function confirmAction(title, text, label = "Continue", danger = false) {
-  const previous = modal.open ? $("#modal-content").innerHTML : null;
   return new Promise(resolve => {
-    if (modal.open) modal.close();
-    modalContext = {kind:"confirm", resolve, previous};
+    modalContext = {kind:"confirm", resolve};
     $("#modal-content").innerHTML = `<div class="modal-header"><div><h2>${esc(title)}</h2></div></div><div class="modal-body"><p>${esc(text)}</p></div><div class="modal-footer">${button("cancel-confirm","Cancel")}${button("accept-confirm",esc(label),danger ? "danger" : "primary")}</div>`;
     modal.showModal();
   });
@@ -327,7 +335,7 @@ function closeModal() { modal.close(); modalContext = null; }
 function openSystem(id) {
   const system = state.systems.find(s => s.id === id); if (!system) return;
   const rule = clone(saved.config.system_rules?.[id] || {});
-  modalContext = {kind:"system",id,rule};
+  modalContext = {kind:"system",system,rule};
   renderSystemModal(system);
   modal.showModal();
 }
@@ -335,8 +343,9 @@ function openSystem(id) {
 function renderSystemModal(system) {
   const rule = modalContext.rule;
   const components = (system.components || []).map(c => {
-    const excluded = rule.component_filters?.[c.family]?.exclude?.includes(c.identity);
-    return `<label class="component-row"><span><strong>${esc(c.name || c.identity)}</strong><small>${esc(familyName(c.family))}</small></span><input type="checkbox" data-component-family="${esc(c.family)}" data-component-identity="${esc(c.identity)}" ${excluded ? "" : "checked"} aria-label="Include ${esc(c.name || c.identity)} (${esc(familyName(c.family))})"></label>`;
+    const id = `${c.family}:${c.identity}`;
+    const excluded = rule.excluded_components?.includes(id);
+    return `<label class="component-row"><span><strong>${esc(c.name || c.identity)}</strong><small>${esc(familyName(c.family))}</small></span><input type="checkbox" data-component-id="${esc(id)}" ${excluded ? "" : "checked"} aria-label="Include ${esc(c.name || c.identity)} (${esc(familyName(c.family))})"></label>`;
   }).join("");
   $("#modal-content").innerHTML = `<form id="system-form" novalidate><div class="modal-header"><h2>${esc(system.name)}</h2>${button("close-modal","✕","small",'aria-label="Close system settings"')}</div><div class="modal-body"><div class="form-grid">${selectField("enabled","Monitor this system",[["","Use default"],["true","Yes"],["false","No"]],"",{enabled:rule.enabled === undefined ? "" : String(rule.enabled)})}${selectField("system-profile","Monitoring profile",[["","Use default profile"],...session.profiles.map(p => [p.id,p.name])],"",{"system-profile":rule.profile || ""})}</div><div id="system-custom" ${rule.profile !== "custom" ? "hidden" : ""}>${customMetrics(rule,"system-metric")}</div><details class="advanced-section"><summary>Choose components</summary><div class="advanced-body"><p class="help">Uncheck components to exclude them. Name filters still apply.</p><div class="component-list">${components || '<div class="empty"><p>Components appear after the first sync.</p></div>'}</div></div></details><details class="advanced-section"><summary>Advanced</summary><div class="advanced-body"><h3>Detail grouping</h3><div class="form-grid">${["smart","containers","services"].map(f => selectField(`system-group-${f}`,familyName(f),[["",`Use default (${grouped(saved.config,f) ? "grouped" : "separate"})`],["true","Group as attributes"],["false","Separate entities"]],"",{[`system-group-${f}`]:rule.grouping?.[f] === undefined ? "" : String(rule.grouping[f])})).join("")}</div><h3>Name filters</h3>${filterEditor(rule.component_filters,"system")}<p class="help">System ID: ${esc(system.id)}</p>${button("reset-system","Use all defaults","link")}</div></details></div><div class="modal-footer"><span class="modal-error" id="system-error"></span>${button("system-readings","Check readings","",`data-system="${esc(system.id)}"`)}<button class="button primary" type="submit">Save changes</button></div></form>`;
 }
@@ -351,6 +360,12 @@ function captureSystem() {
   rule.grouping = {};
   ["smart","containers","services"].forEach(f => { const v = $(`[name=system-group-${f}]`,form).value; if (v !== "") rule.grouping[f] = v === "true"; });
   rule.component_filters = captureFilters($("[data-filter-scope=system]",form));
+  // Keep exclusions for components that are temporarily absent from the Hub.
+  const visible = new Set($$("[data-component-id]",form).map(el => el.dataset.componentId));
+  const excluded = (rule.excluded_components || []).filter(id => !visible.has(id));
+  excluded.push(...$$("[data-component-id]:not(:checked)",form).map(el => el.dataset.componentId));
+  if (excluded.length) rule.excluded_components = excluded;
+  else delete rule.excluded_components;
 }
 
 async function maintenance(action) {
@@ -368,6 +383,7 @@ document.addEventListener("click", async event => {
   if (action === "accept-confirm" || action === "cancel-confirm") { const {resolve} = modalContext; closeModal(); resolve(action === "accept-confirm"); return; }
   try {
     if (action === "logout") {
+      busy = true;
       if (dirty && !await confirmAction("Discard unsaved settings?","Sign out and discard your unsaved changes?","Sign out")) return;
       await api("logout",{method:"POST",body:"{}"}); showLogin();
     }
@@ -385,12 +401,12 @@ document.addEventListener("click", async event => {
       root.outerHTML = filterEditor(filters,scope); if (scope === "global") markDirty();
     }
     else if (action === "add-aggregate" || action === "remove-aggregate") { captureDraft(); draft.disk_aggregate_exclude ||= []; if (action === "add-aggregate") draft.disk_aggregate_exclude.push({system:state.systems[0]?.id || "",filesystem:""}); else draft.disk_aggregate_exclude.splice(Number(target.dataset.index),1); $("#aggregate-editor").innerHTML = aggregateEditor(); markDirty(); }
-    else if (action === "reset-system") { modalContext.rule = {}; renderSystemModal(state.systems.find(s => s.id === modalContext.id)); }
+    else if (action === "reset-system") { modalContext.rule = {}; renderSystemModal(modalContext.system); }
     else if (["refresh","pause","resume","cleanup"].includes(action)) { busy = true; target.disabled = true; await maintenance(action); }
     else if (action === "test-connections") {
+      $("#test-results").hidden = true;
       clearFormErrors($("#settings-form")); validateNumbers($("#settings-form"));
       captureDraft(); busy = true; target.disabled = true; target.textContent = "Testing…";
-      $("#test-results").hidden = true;
       unlockForm = lockForm($("#settings-form"));
       const result = await api("test",{method:"POST",body:JSON.stringify(requestFor(draft))});
       const el = $("#test-results"); el.hidden = false; el.innerHTML = Object.entries(result).map(([name,r]) => `<div class="test-result ${r.ok ? "" : "fail"}"><strong>${name === "hub" ? "Beszel Hub" : name === "home_assistant" ? "Home Assistant" : "MQTT"}: </strong>${esc(r.message)}</div>`).join("");
@@ -413,7 +429,9 @@ document.addEventListener("input", event => {
   clearFormErrors(event.target.closest("form"));
   if (event.target.id === "reading-search") {
     readingFilter.search = event.target.value; readingFilter.limit = 150;
-    const r = readingRows(); $("#reading-body").innerHTML = r.rows; $("#reading-count").textContent = `${Math.min(readingFilter.limit,r.count)} of ${r.count} readings`;
+    const r = readingRows();
+    $("#reading-body").innerHTML = r.rows;
+    $("#reading-pagination").innerHTML = readingPagination(r.count);
   }
 });
 
@@ -423,14 +441,6 @@ document.addEventListener("change", event => {
   if (el.closest("#settings-form")) { markDirty(); if (el.name === "mqtt_source") $("#manual-mqtt").hidden = el.value !== "manual"; if (el.name === "profile") { $("#custom-selection").hidden = el.value !== "custom"; $("#profile-description").textContent = profile(el.value).description; } }
   if (el.name === "system-profile") $("#system-custom").hidden = el.value !== "custom";
   if (el.id === "reading-system" || el.id === "reading-status") { readingFilter[el.id === "reading-system" ? "system" : "status"] = el.value; readingFilter.limit = 150; render(); }
-  if (el.dataset.componentFamily) {
-    captureSystem(); const rule = modalContext.rule, family = el.dataset.componentFamily, identity = el.dataset.componentIdentity;
-    const filters = rule.component_filters ||= {};
-    filters[family] ||= clone(saved.config.component_filters?.[family] || {include:[],exclude:[]});
-    filters[family].exclude = (filters[family].exclude || []).filter(p => p !== identity);
-    if (!el.checked) filters[family].exclude.push(identity);
-    $("[data-filter-scope=system]").outerHTML = filterEditor(filters,"system");
-  }
 });
 
 document.addEventListener("submit", async event => {
@@ -453,7 +463,7 @@ document.addEventListener("submit", async event => {
   try {
     clearFormErrors(event.target); validateNumbers(event.target);
     let config;
-    if (isSystem) { captureSystem(); config = clone(saved.config); config.system_rules ||= {}; config.system_rules[modalContext.id] = modalContext.rule; }
+    if (isSystem) { captureSystem(); config = clone(saved.config); config.system_rules ||= {}; config.system_rules[modalContext.system.id] = modalContext.rule; }
     else { captureDraft(); config = draft; }
     unlockForm = lockForm(event.target);
     const response = await saveConfiguration(config);
@@ -468,12 +478,37 @@ document.addEventListener("submit", async event => {
   } finally { unlockForm(); busy = false; submit.disabled = false; submit.textContent = isSystem ? "Save changes" : state?.configured ? "Save changes" : "Connect"; }
 });
 
-document.addEventListener("keydown", event => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); if (session && state.configured) { location.hash = "readings"; setTimeout(() => $("#reading-search")?.focus(),0); } return; } if ((event.key === "Enter" || event.key === " ") && event.target.matches(".reading-row")) { event.preventDefault(); event.target.click(); } });
-modal.addEventListener("cancel", event => { if (modalContext?.kind === "confirm") { event.preventDefault(); const resolve = modalContext.resolve; closeModal(); resolve(false); } else modalContext = null; });
+document.addEventListener("keydown", event => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && state?.configured && !busy && !modal.open) {
+    event.preventDefault();
+    location.hash = "readings";
+    setTimeout(() => $("#reading-search")?.focus(),0);
+  } else if ((event.key === "Enter" || event.key === " ") && event.target.matches(".reading-row")) {
+    event.preventDefault();
+    event.target.click();
+  }
+});
+modal.addEventListener("cancel", event => {
+  if (modalContext?.kind === "confirm") {
+    event.preventDefault();
+    const resolve = modalContext.resolve;
+    closeModal();
+    resolve(false);
+  } else if (busy) {
+    event.preventDefault();
+  } else {
+    modalContext = null;
+  }
+});
 
 window.addEventListener("hashchange", async () => {
-  if (!session) return;
+  if (!state) return;
   const next = location.hash.slice(1) || "overview";
+  if (next === page) return;
+  if (busy || modal.open) {
+    history.replaceState(null,"",`#${page}`);
+    return;
+  }
   if (page === "settings" && next !== "settings" && dirty) {
     if (!await confirmAction("Discard unsaved settings?","Your changes have not been applied. Stay in Settings to save them, or discard them before leaving.","Discard changes")) { history.replaceState(null,"", "#settings"); return; }
     dirty = false; draft = clone(saved.config);
@@ -508,6 +543,33 @@ function showLogin() {
   $("#login-password").focus();
 }
 
+async function pollView() {
+  if (busy || pollPending) return;
+  pollPending = true;
+  const activeSession = session;
+  try {
+    const next = await api("state");
+    if (busy || session !== activeSession || next.revision < state.revision) return;
+    let revisionChanged = false;
+    if (next.revision !== saved.revision && !dirty && !modal.open) {
+      const settings = await api("settings");
+      if (busy || dirty || modal.open || session !== activeSession || settings.revision !== next.revision) return;
+      saved = settings;
+      draft = clone(saved.config);
+      revisionChanged = true;
+    }
+    state = next;
+    updateChrome();
+    if (revisionChanged || (page !== "settings" && !modal.open && !$(".reason-row") && document.activeElement?.id !== "reading-search")) render();
+  } catch {
+    if (session !== activeSession) return;
+    $("#bridge-status").textContent = "Connection interrupted";
+    $("#bridge-status").className = "badge amber";
+  } finally {
+    pollPending = false;
+  }
+}
+
 async function start() {
   clearInterval(polling);
   try {
@@ -518,11 +580,7 @@ async function start() {
     $("#logout-button").hidden = accessMode !== "standalone";
     [saved,state] = await Promise.all([api("settings"),api("state")]);
     draft = clone(saved.config); page = location.hash.slice(1) || (!state.configured ? "settings" : "overview"); render();
-    polling = setInterval(async () => {
-      if (busy) return;
-      try { state = await api("state"); updateChrome(); if (page !== "settings" && !modal.open && !$(".reason-row") && document.activeElement?.id !== "reading-search") render(); }
-      catch { if (!session) return; $("#bridge-status").textContent = "Connection interrupted"; $("#bridge-status").className = "badge amber"; }
-    },10000);
+    polling = setInterval(pollView,10000);
   } catch (err) { if (err.code === "login_required") return; content.innerHTML = `<div class="empty"><h2>Could not open the Bridge</h2><p>${esc(err.message)}</p><button class="button primary" id="retry-load">Try again</button></div>`; $("#retry-load").addEventListener("click",start); }
 }
 start();

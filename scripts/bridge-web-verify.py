@@ -121,7 +121,7 @@ def verify(lab):
     def reason(key, code):
         return any(e["key"] == key and e["code"] == code for s in request("api/state")[1]["systems"] for e in s["entities"])
     lab.wait("web readings explain profile exclusion", lambda: reason(smart_key,"profile_filtered"))
-    config["system_rules"] = {lab.system_id:{"profile":"storage","grouping":{"smart":True},"component_filters":{"filesystems":{"exclude":["data"]}}}}
+    config["system_rules"] = {lab.system_id:{"profile":"storage","grouping":{"smart":True},"excluded_components":["filesystems:data"]}}
     apply(config)
     lab.wait("system Storage override restores its SMART status entity", lambda: lab.entity(smart_key) is not None)
     disk_key = lab.component_key("filesystems","data","usage")
@@ -141,7 +141,7 @@ def verify(lab):
     status,_ = request("api/maintenance",{"revision":current["revision"],"action":"resume"},"POST",token)
     check("explicit resume is accepted",status == 200)
     current = request("api/settings")[1]
-    lab.wait("explicit resume restores current readings",lambda: request("api/state")[1]["health"]["hub_connected"])
+    lab.wait("explicit resume restores current readings",lambda: bool(request("api/state")[1]["health"].get("last_sync")))
 
     # Exercise the web cleanup path against real discovery, including an
     # unrelated retained topic that must survive the ownership-scoped cleanup.

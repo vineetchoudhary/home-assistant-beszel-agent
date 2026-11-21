@@ -66,6 +66,7 @@ func TestSemanticValidationIdentifiesTheSetting(t *testing.T) {
 		{"expiry depends on interval", "stale_after", func(c *Config) { c.PollInterval = 300; c.StaleAfter = 180 }},
 		{"retention", "history_retention_days", func(c *Config) { c.HistoryRetentionDays = 366 }},
 		{"port", "mqtt_port", func(c *Config) { c.MQTTSource = "manual"; c.MQTTHost = "broker"; c.MQTTPort = 70000 }},
+		{"port in host", "mqtt_host", func(c *Config) { c.MQTTHost = "broker:1883" }},
 		{"certificate", "hub_ca_file", func(c *Config) { c.HubCAFile = "ca.pem" }},
 		{"API token", "home_assistant_token", func(c *Config) { c.HomeAssistantURL = "http://ha:8123" }},
 		{"profile", "profile", func(c *Config) { c.Profile = "unsupported" }},

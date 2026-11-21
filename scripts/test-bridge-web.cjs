@@ -17,11 +17,11 @@ const profiles = [
 function config() {
   return {hub_url:'http://hub:8090',hub_email:'reader@example.test',hub_password:'',hub_ca_file:'/ssl/hub.pem',mqtt_source:'supervisor',mqtt_host:'broker',mqtt_port:1883,mqtt_username:'bridge',mqtt_password:'',mqtt_ca_file:'/ssl/mqtt.pem',mqtt_tls:true,home_assistant_url:'http://ha:8123',home_assistant_token:'',home_assistant_ca_file:'',profile:'full',metrics:['cpu_usage'],group_entities:true,grouping:{smart:false,containers:true,services:false},enable_all_entities:true,history_retention_days:14,publish_only_changes:true,poll_interval:45,stale_after:300,detail_stale_after:86400,include_systems:['sys000000000001'],exclude_systems:['sys000000000002'],component_filters:{containers:{include:['app-*'],exclude:['backup-*']}},disk_aggregate_exclude:[{system:'sys000000000001',filesystem:'duplicate'}],discovery_prefix:'custom_ha',ha_status_topic:'custom/status',system_rules:{sys000000000001:{profile:'storage',grouping:{smart:true},component_filters:{containers:{include:['app-*'],exclude:['backup-*']}}}}};
 }
-async function app({configured=true,mode='ingress',hash='',settings=config(),failure,legacy=false,notice="",storage={},storageDisabled=false}={}) {
+async function app({configured=true,mode='ingress',hash='',settings=config(),failure,legacy=false,notice="",storage={},storageDisabled=false,extraReadings=[],beforeRequest}={}) {
   const dom = new JSDOM(html,{url:'http://bridge.test/'+hash,runScripts:'outside-only'});
   const w=dom.window, calls=[], errors=[];
   let saved={revision:7,config:structuredClone(settings),hub_password_set:configured,mqtt_password_set:configured,home_assistant_token_set:configured};
-  let state={configured,paused:false,notice,health:{hub_connected:configured,mqtt_connected:configured,last_sync:'2026-11-15T09:00:00Z'},systems:configured ? [{id:'sys000000000001',name:'Test <server>',status:'up',enabled:true,profile:'storage',components:[{family:'containers',name:'app-web',identity:'app-web'}],entities:[{key:'cpu_usage',name:'CPU',family:'cpu',value:'12.34',unit:'%',available:true,code:'available',expiry:180}],issues:[]}] : []};
+  let state={configured,revision:saved.revision,paused:false,notice,health:{hub_connected:configured,mqtt_connected:configured,last_sync:'2026-11-15T09:00:00Z'},systems:configured ? [{id:'sys000000000001',name:'Test <server>',status:'up',enabled:true,profile:'storage',components:[{family:'containers',name:'app-web',identity:'app-web'}],entities:[{key:'cpu_usage',name:'CPU',family:'cpu',value:'12.34',unit:'%',available:true,code:'available',expiry:180},...extraReadings],issues:[]}] : []};
   for (const [key,value] of Object.entries(storage)) w.localStorage.setItem(key,value);
   if (storageDisabled) Object.defineProperty(w,'localStorage',{get(){throw new w.DOMException('Storage unavailable','SecurityError');}});
   w.structuredClone=structuredClone;
@@ -30,9 +30,12 @@ async function app({configured=true,mode='ingress',hash='',settings=config(),fai
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   w.HTMLDialogElement.prototype.close=function(){this.open=false;};
   w.addEventListener('error',e=>errors.push(e.error));
+  let poll;
+  w.setInterval=callback=>{poll=callback;return 1;};
   w.fetch=async(url,options={})=>{
     const endpoint=String(url).replace(/^api\//,''), method=options.method || 'GET', body=options.body ? JSON.parse(options.body) : null;
     calls.push({endpoint,method,body});
+    await beforeRequest?.({endpoint,method,body});
     if ((legacy && ['test','settings'].includes(endpoint) && body && Object.keys(body).some(key=>!['revision','config','clear_mqtt_password','cleanup_previous'].includes(key))) || (failure && endpoint===failure.endpoint && method!=='GET')) {
       const result=failure?.response || {error:'The request must contain valid Bridge settings.',code:'invalid_request'};
       return {ok:false,status:400,json:async()=>structuredClone(result)};
@@ -43,6 +46,7 @@ async function app({configured=true,mode='ingress',hash='',settings=config(),fai
     else if(endpoint==='settings' && method==='PUT') {
       saved={...saved,revision:saved.revision+1,config:structuredClone(body.config)};
       state.configured=true;
+      state.revision=saved.revision;
       result=saved;
     } else if(endpoint==='settings') result=saved;
     else if(endpoint==='state') result=state;
@@ -54,7 +58,12 @@ async function app({configured=true,mode='ingress',hash='',settings=config(),fai
   const settle=async()=>{for(let i=0;i<4;i++) await new Promise(resolve=>setTimeout(resolve,0));};
   await settle();
   assert.ok(w.document.querySelector('#settings-form,.connection-grid'));
-  return {w,doc:w.document,calls,errors,settle,close:()=>dom.window.close()};
+  const externalEdit=changes=>{
+    saved={...saved,revision:saved.revision+1,config:{...saved.config,...changes}};
+    state.revision=saved.revision;
+    return poll();
+  };
+  return {w,doc:w.document,calls,errors,settle,externalEdit,close:()=>dom.window.close()};
 }
 function change(a,selector,value){const e=a.doc.querySelector(selector);assert.ok(e,selector);if(e.type==='checkbox')e.checked=value;else e.value=value;e.dispatchEvent(new a.w.Event('change',{bubbles:true}));}
 async function save(a,id='settings-form'){a.doc.getElementById(id).requestSubmit();await a.settle();assert.deepEqual(a.errors,[]);return a.calls.findLast(c=>c.endpoint==='settings' && c.method==='PUT').body;}
@@ -124,15 +133,63 @@ test('system profile edits preserve grouping and name filters inside closed deta
 });
 
 test('component selection preserves inherited patterns and reading explanations stay reachable',async t=>{
-  const a=await app();t.after(a.close);
+  const original=config();
+  const rule=original.system_rules.sys000000000001;
+  delete rule.component_filters;
+  rule.excluded_components=['containers:temporarily-absent'];
+  const a=await app({settings:original});t.after(a.close);
   a.doc.querySelector('[data-action=system]').click();
-  change(a,'[data-component-identity="app-web"]',false);
+  change(a,'[data-component-id="containers:app-web"]',false);
   const request=await save(a,'system-form');
-  assert.deepEqual(request.config.system_rules.sys000000000001.component_filters.containers,{include:['app-*'],exclude:['backup-*','app-web']});
+  const applied=request.config.system_rules.sys000000000001;
+  assert.deepEqual(applied.excluded_components,['containers:temporarily-absent','containers:app-web']);
+  assert.deepEqual(applied.component_filters,{});
+  assert.deepEqual(request.config.component_filters,original.component_filters);
   a.w.location.hash='readings';await a.settle();
   assert.equal(a.doc.querySelector('h1').textContent,'Reading status');
   a.doc.querySelector('[data-action=reading-detail]').click();
   assert.ok(a.doc.querySelector('.reason-row'));
+  assert.deepEqual(a.errors,[]);
+});
+
+test('reading search updates the load more button along with the row count',async t=>{
+  const extraReadings=Array.from({length:150},(_,i)=>({key:`reading_${i}`,name:`Storage reading ${i}`,family:'cpu',code:'available',available:true}));
+  const a=await app({extraReadings});t.after(a.close);
+  a.w.location.hash='readings';await a.settle();
+  const search=a.doc.getElementById('reading-search');
+  const find=text=>{
+    search.value=text;
+    search.dispatchEvent(new a.w.Event('input',{bubbles:true}));
+  };
+  assert.ok(a.doc.querySelector('[data-action=load-readings]'));
+  find('CPU');
+  assert.equal(a.doc.querySelector('[data-action=load-readings]'),null);
+  assert.equal(a.doc.querySelector('#reading-count').textContent,'1 of 1 readings');
+  find('');
+  assert.ok(a.doc.querySelector('[data-action=load-readings]'));
+});
+
+test('background changes refresh clean settings and preserve a pending edit',async t=>{
+  const a=await app({hash:'#settings'});t.after(a.close);
+  await a.externalEdit({hub_url:'http://new-hub:8090'});
+  assert.equal(a.doc.querySelector('[name=hub_url]').value,'http://new-hub:8090');
+  change(a,'[name=hub_email]','pending@example.test');
+  await a.externalEdit({hub_url:'http://different-hub:8090'});
+  assert.equal(a.doc.querySelector('[name=hub_email]').value,'pending@example.test');
+  assert.equal(a.doc.querySelector('[name=hub_url]').value,'http://new-hub:8090');
+});
+
+test('a pending connection test preserves the settings page and clears stale results on edit',async t=>{
+  let finish;
+  const delayed=new Promise(resolve=>{finish=resolve;});
+  const a=await app({hash:'#settings',beforeRequest:({endpoint})=>endpoint==='test' ? delayed : undefined});t.after(a.close);
+  a.doc.querySelector('[data-action=test-connections]').click();
+  a.w.location.hash='overview';await a.settle();
+  assert.equal(a.w.location.hash,'#settings');
+  finish();await a.settle();
+  assert.equal(a.doc.querySelector('#test-results').hidden,false);
+  change(a,'[name=hub_email]','pending@example.test');
+  assert.equal(a.doc.querySelector('#test-results').hidden,true);
   assert.deepEqual(a.errors,[]);
 });
 

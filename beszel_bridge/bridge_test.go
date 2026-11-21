@@ -195,6 +195,12 @@ func TestConfigurationBoundariesAndFilters(t *testing.T) {
 	if err := c.validate(); err != nil || c.StaleAfter != 900 {
 		t.Fatalf("automatic expiry must account for long polling: %v, %d", err, c.StaleAfter)
 	}
+	for _, host := range []string{"2001:db8::1", "[2001:db8::1]"} {
+		c.MQTTHost = host
+		if err := c.validate(); err != nil || brokerAddress(c) != "tcp://[2001:db8::1]:1883" {
+			t.Fatalf("invalid MQTT IPv6 address for %q: %v", host, err)
+		}
+	}
 	c.IncludeSystems = []string{"sys000000000001"}
 	c.ExcludeSystems = []string{"sys000000000001"}
 	if c.selected("sys000000000001") || c.selected("sys000000000002") {

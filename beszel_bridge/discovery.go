@@ -74,7 +74,11 @@ func (s *State) removeEntity(p publisher, dir, topic string) error {
 		}
 	}
 	delete(s.Topics, topic)
-	return s.save(dir)
+	if err := s.save(dir); err != nil {
+		s.Topics[topic] = entity
+		return err
+	}
+	return nil
 }
 
 func sortedMetricKeys() []string {
