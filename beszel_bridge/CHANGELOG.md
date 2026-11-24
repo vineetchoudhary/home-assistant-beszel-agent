@@ -1,19 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.21.2.1
 
-- Fix optional setting flags being rejected by older running Bridges, and show specific validation errors beside fields, including Advanced options.
+- Add a Beszel-style web UI for setup, profiles, system filters and reading diagnostics.
+- Support standalone Docker and Compose with password sign-in and optional direct Home Assistant API access.
+- Import existing settings, preserving credentials and entity IDs.
+- Add readable byte sensors and round percentages to two decimal places.
+- Reduce MQTT traffic and history writes by default, with periodic refreshes and an option to publish every poll.
+- Fix settings validation, form stability, older API compatibility, component filtering and MQTT/discovery recovery.
+- Restrict detailed status access and use process liveness for Watchdog checks.
+- Align page widths and refresh setup guides, settings references and screenshots.
 
-- Simplify the Bridge interface to connection status, systems and one setup form, with detailed settings collapsed under Advanced.
-
-- Add an independent Docker image and Compose setup with password sign-in, persistent web settings and optional direct Home Assistant API access.
-
-- Add a Home Assistant Ingress web interface styled to match Beszel for setup, connections, profiles, system overrides, component filters and maintenance, with live settings updates.
-- Import existing options into private persistent settings, show the confirmation once per browser and remove the app configuration form.
-- Explain unavailable, filtered and grouped readings with source timestamps and redacted diagnostic downloads.
-
-- Enable `publish_only_changes` by default to reduce repeated MQTT traffic and timestamp-only history writes, with an option to restore publishing every poll.
-- Preserve source freshness, sensor expiry, newly enabled entity metadata and restart recovery with periodic unchanged snapshots and current-data validation.
-- Keep existing entity IDs, numeric readings, MQTT payloads and history retention behaviour.
-
-[View GitHub release v0.21.2](https://github.com/vineetchoudhary/home-assistant-beszel-agent/releases/tag/v0.21.2)
+[View GitHub release v0.21.2.1](https://github.com/vineetchoudhary/home-assistant-beszel-agent/releases/tag/bridge-v0.21.2.1)
