@@ -8,7 +8,7 @@ Search [app issues](https://github.com/vineetchoudhary/home-assistant-beszel-age
 
 - Match the existing code style and update affected documentation.
 - Keep READMEs focused on purpose and quick setup. Link to detailed guides for advanced topics.
-- Each app's `DOCS.md` appears inside Home Assistant. Keep setup, configuration options, defaults, examples and app-specific requirements self-contained.
+- Each app's `DOCS.md` appears inside Home Assistant. Keep setup and requirements self-contained. Link every advanced option to a focused reference with defaults and useful examples.
 - Keep each Markdown paragraph and list item on one physical line without wrapping sentences. Do not use em dashes or semicolons.
 - Run the relevant [tests](TESTING.md) and verify changed app behavior in Home Assistant.
 

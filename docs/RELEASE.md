@@ -13,7 +13,7 @@ Use the [Build and Publish workflow](../.github/workflows/publish.yml) to publis
 | `image_type` | Directory |
 | --- | --- |
 | `all` | All apps |
-| `all-except-bridge` | All Agent variants and Hub; Bridge is excluded |
+| `all-except-bridge` | All Agent variants and Hub, excluding Bridge |
 | `stable` | `beszel_agent` |
 | `smart` | `beszel_agent_smart` |
 | `intel` | `beszel_agent_intel` |
@@ -24,9 +24,9 @@ Use the [Build and Publish workflow](../.github/workflows/publish.yml) to publis
 
 These choices and version overrides are available only on **Run workflow**. Select a branch for a manual run so the workflow can commit its version updates. Scheduled checks and pushed `v*` tags always select all apps.
 
-To release an upstream update while leaving Bridge untouched, select `all-except-bridge`. The workflow updates, tests and publishes only the six Agent/Hub apps, then creates the normal `v<version>` tag and GitHub release. It skips Bridge compatibility checks and preserves Bridge's configuration and changelog. If upstream is already current, enable `force_rebuild` to rebuild those six images; forced full builds create no new GitHub release.
+To release an upstream update while leaving Bridge untouched, select `all-except-bridge`. The workflow updates, tests and publishes the six Agent/Hub apps, then creates the normal `v<version>` tag and release. It skips Bridge checks and preserves its files. If upstream is current, `force_rebuild` rebuilds those six images without a new release.
 
-To publish only a Bridge update, select `bridge` and enter a newer `bridge_version`, for example `0.21.1.4`. The workflow tests Bridge against the repository-pinned Hub version, updates only Bridge, and publishes its images and a `bridge-v<version>` GitHub release. This release does not replace the repository-wide **Latest** release or trigger another full build. Agent/Hub versions and upstream pins stay in place. Leave `bridge_version` blank to rebuild Bridge at its existing version without creating a new release. Versions use three or four numeric components; an older Bridge version is rejected. A newer explicit Bridge version creates its release even when `force_rebuild` is enabled.
+To publish only Bridge, select `bridge` with a newer `bridge_version`, such as `0.21.2.1`. The workflow tests the pinned Hub, updates only Bridge and publishes both images plus a `bridge-v<version>` release. It preserves Agent/Hub versions, does not replace **Latest** and does not trigger a full build. Leave the version blank for a rebuild without a release. Versions require three or four numeric components. Older versions are rejected. A newer explicit version creates a release even with `force_rebuild`.
 
 Other single-app choices rebuild the selected app at the current shared Agent/Hub version and create no GitHub release. `bridge_version` is accepted only with `image_type=bridge`.
 
@@ -34,7 +34,7 @@ When adding an app, update the workflow's app table and choices and the release 
 
 ## Versions and architectures
 
-The workflow uses `beszel_agent/config.yaml` as the shared Agent/Hub version reference. Those six apps also pin upstream binaries in `beszel_version`. Automatic releases update both versions. Tag releases keep existing binary pins. Bridge can carry its own app version after a scoped release. Every image's version must match its own app's `config.yaml`; full builds preserve an independently published Bridge version when it is newer than the shared version.
+The six Agent/Hub apps share the version in `beszel_agent/config.yaml` and pin upstream binaries in `beszel_version`. Automatic releases update both. Tag releases keep existing binary pins. Bridge can use an independent app version. Each image must match its app's version, and full builds preserve a newer Bridge version.
 
 The Bridge has no bundled Beszel binary. Its [compatibility policy](../beszel_bridge/compatibility.json) records tested Hub versions. New versions are accepted automatically, and the workflow tests the candidate Hub before publishing.
 

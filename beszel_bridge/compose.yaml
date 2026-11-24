@@ -1,3 +1,4 @@
+# Standalone Beszel Bridge. Setup and login instructions: DOCKER.md
 services:
   bridge:
     image: beszel-bridge:local

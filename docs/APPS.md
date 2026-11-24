@@ -15,3 +15,5 @@ Use one Hub to view readings and one Agent per monitored host. Choose an Agent f
 `amd64` means 64-bit Intel/AMD, and `aarch64` means 64-bit ARM. All GPU variants include S.M.A.R.T. NVIDIA GPU monitoring is unavailable on Home Assistant OS and requires the host setup in its guide.
 
 See [installation](INSTALLATION.md) for setup and Protection mode requirements, or [dashboards](dashboards/beszel/README.md) for Bridge templates.
+
+For Home Assistant Container or another Docker host, use the [standalone Bridge](../beszel_bridge/DOCKER.md). Its [settings reference](../beszel_bridge/CONFIGURATION.md) covers profiles, filters and history options.

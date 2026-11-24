@@ -7,11 +7,11 @@
 
 Monitor Home Assistant and other machines with [Beszel](https://github.com/henrygd/beszel). Run a Hub to view readings and an Agent on each monitored host.
 
-![Beszel Hub and five Agent variants in the Home Assistant app store, arranged in two rows of three](docs/screenshots/beszel-apps.jpg)
+![Seven Beszel apps: five Agent variants, Bridge and Hub](docs/screenshots/beszel-apps.jpg)
 
 ## Quick installation
 
-Add this repository with the button below, or paste `https://github.com/vineetchoudhary/home-assistant-beszel-agent` into **Settings > Apps > Install app > ⋮ > Repositories**.
+In Home Assistant OS, add this repository with the button below or paste `https://github.com/vineetchoudhary/home-assistant-beszel-agent` into **Settings > Apps > Install app > ⋮ > Repositories**.
 
 [![Open Home Assistant and add this app repository.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https://github.com/vineetchoudhary/home-assistant-beszel-agent)
 
@@ -23,11 +23,11 @@ See the [illustrated installation guide](docs/INSTALLATION.md) for the full setu
 
 ## Beszel Bridge
 
-[Beszel Bridge](beszel_bridge/DOCS.md) brings Hub readings into Home Assistant through MQTT. Its web interface manages connections, monitoring profiles, component filters and reading diagnostics.
+[Beszel Bridge](beszel_bridge/DOCS.md) brings Hub readings into Home Assistant through MQTT. Set up connections, choose monitoring profiles and explain missing readings in its web interface. See the [settings reference](beszel_bridge/CONFIGURATION.md) for every option.
 
 Using Home Assistant Container or another Docker host? [Install the standalone Bridge with Docker Compose](beszel_bridge/DOCKER.md).
 
-[![Beszel Bridge dashboard showing server readings and Bridge and Hub connection status](docs/screenshots/beszel-bridge/overview-desktop.webp)](beszel_bridge/DOCS.md)
+[![Beszel Bridge connections and monitored systems](docs/screenshots/beszel-bridge/web-overview-light.webp)](beszel_bridge/DOCS.md)
 
 ## Documentation
 
@@ -35,17 +35,3 @@ Using Home Assistant Container or another Docker host? [Install the standalone B
 - [Home Assistant dashboard setup](docs/dashboards/beszel/SETUP.md)
 
 [Report an issue](https://github.com/vineetchoudhary/home-assistant-beszel-agent/issues) · [Contributing](docs/CONTRIBUTING.md) · [MIT license](LICENSE)
-
-## Support
-
-If this project has been useful to you, consider supporting its continued development.
-
-<a href="https://github.com/sponsors/vineetchoudhary">
-  <img src="https://img.shields.io/badge/Sponsor%20on%20GitHub-EA4AAA?style=for-the-badge&logo=github&logoColor=white" alt="Sponsor on GitHub" height="50">
-</a>
-
-<a href="https://buymeacoffee.com/vineetchoudhary">
-  <img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black" alt="Buy Me a Coffee" height="50">
-</a>
-
-Thank you for supporting open source! 🙏

@@ -2,8 +2,8 @@
 
 Only the latest release receives security fixes.
 
-Beszel Bridge requests `homeassistant_api` access for optional entity enabling and history retention. This permission grants administrator API access through Supervisor. With `enable_all_entities` enabled, it reads the entity registry and clears the integration-disabled flag on its selected MQTT entities, preserving explicit user/device disables. With `history_retention_days` above `0`, it requests Recorder cleanup using only exact current IDs of its selected entities. It never uses wildcard or domain cleanup, changes the global Recorder policy, or logs the Supervisor token. With both options off, it does not call the Core API.
+Report app vulnerabilities through a private [GitHub advisory](https://github.com/vineetchoudhary/home-assistant-beszel-agent/security/advisories) or [email](mailto:vineet@developerinsider.co). For upstream issues, contact the [Beszel maintainers](https://github.com/henrygd/beszel/security).
 
-Report app vulnerabilities privately through a [security advisory](https://github.com/vineetchoudhary/home-assistant-beszel-agent/security/advisories) or [email](mailto:vineet@developerinsider.co). Avoid public issues.
+The Bridge stores credentials in an owner-only file under `/data`. Protect backups and use HTTPS for network access. Settings reads and diagnostic downloads omit credentials. [Bridge settings](../beszel_bridge/CONFIGURATION.md)
 
-Report upstream Beszel or Agent vulnerabilities to the [Beszel maintainers](https://github.com/henrygd/beszel/security).
+The HA app uses Supervisor's Core API permission. Docker can use an optional administrator token. Optional-entity enabling preserves explicit user/device disables. [History retention](../beszel_bridge/CONFIGURATION.md#history-retention) targets exact owned entity IDs and keeps the global Recorder policy.

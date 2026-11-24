@@ -61,7 +61,7 @@ Keep `hub_url` and `token` configured for the primary Hub's outbound WebSocket c
 
 ### Environment variables
 
-Add [Beszel Agent variables](https://www.beszel.dev/guide/environment-variables#agent) to one `environment_vars` list. Each entry needs a `name` and a nonempty `value`. Quote numbers and booleans. Invalid entries are skipped with a warning.
+Add [Beszel Agent variables](https://beszel.dev/guide/environment-variables#agent) to one `environment_vars` list. Each entry needs a `name` and a nonempty `value`. Quote numbers and booleans. Invalid entries are skipped with a warning.
 
 ```yaml
 environment_vars:

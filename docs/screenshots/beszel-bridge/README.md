@@ -1,22 +1,24 @@
-# Bridge setup screenshots
+# Documentation screenshots
 
-`web-overview-dark.jpg` shows the earlier, detailed Bridge web interface through a simulated Ingress path, with Hub 0.21.2 and Home Assistant 2026.10.1 in the disposable lab. The full-page browser capture is 1187 × 1099 pixels. The dark/light background, text and primary button colors were compared with the actual official Hub UI, and its Inter font and wordmark are bundled locally. The screenshot uses controlled hardware fixtures and contains no production data. This does not establish actual Supervisor installation or authentication acceptance. The current simplified Bridge/Settings interface needs a fresh browser capture; this image is retained as historical validation evidence.
+Bridge web captures were taken on **16 November 2026** with `/Applications/Google Chrome for Testing.app` (**157.0.8103.78**) against Hub/Agent **0.21.2** and Mosquitto. The isolated Docker lab simulates Ingress. **Storage demo (sample data)** uses the [expanded hardware fixture](../../../beszel_bridge/testdata/expanded/monitoring.json).
 
-The expanded-monitoring screenshots were captured from the real Home Assistant 2026.10.1 browser UI with Hub 0.21.1, Mosquitto, the Bridge and a live Beszel Agent in an isolated local test environment. The Bridge app/release pins remain unchanged.
+Desktop captures use a **1280 × 800** viewport, with full-page forms. The mobile capture uses **390 × 844**. Browser PNGs were scaled from 2× to 1× and encoded as WebP; their content was not edited. Passwords and tokens are absent.
 
-The extra filesystem, SMART disks, GPU and other hardware examples come from [synthetic monitoring fixtures](../../../beszel_bridge/testdata/expanded/monitoring.json), injected through the authenticated Hub test proxy. They verify publication, discovery, entity settings and rendering. They do not validate physical SMART hardware or installation through Home Assistant OS/Supervisor.
-
-| Images | What they show |
+| Captures | Content |
 | --- | --- |
-| `03-mqtt-broker.webp`, `04-mqtt-credentials.webp` | Actual MQTT connection form; the test broker is named `broker`. Credential fields are empty. |
-| `06-mqtt-devices.webp`, `07-server-entities.webp`, `08-copy-entity-id.webp` | Bridge/server discovery and copying a real test entity ID. |
-| `09-dashboard-settings.webp` through `13-dashboard-ready.webp` | Dashboard setup forms, raw configuration editor and saved template. |
-| `14-enable-detail.webp`, `16-detail-enabled.webp` | Enabling a default-disabled GPU sensor and its resulting 25 W reading. |
-| `15-smart-overview.webp` | SMART status and physical-disk metadata. The serial is a test value. |
-| `overview-desktop.webp`, `overview-mobile.webp` | Overview and connection diagnostics. |
-| `detail-desktop.webp`, `detail-mobile.webp` | Current readings, readable uptime, combined filesystems and history. |
-| `storage-desktop.webp`, `storage-mobile.webp` | Individual/combined filesystem usage, SMART and raw/readable durations. |
+| [Light overview](web-overview-light.webp), [dark overview](web-overview-dark.webp), [mobile overview](web-overview-mobile.webp) | Connected Hub/broker and monitored systems. The mobile capture predates the Systems table layout fix. |
+| [Settings](web-settings.webp) | Saved Hub account, manual MQTT connection and default profile. The lab uses Full monitoring; new installs use Essentials. |
+| [Per-system options](web-system-settings.webp) | Profile inheritance and discovered-component selection. |
+| [Reading explanation](web-reading-status.webp) | Sample GPU power, source freshness and default-disabled HA entity guidance. |
+| [Docker setup](web-docker-setup.webp) | Actual standalone development build, manual broker fields and Essentials. Example addresses were entered without saving or connecting. |
 
-Desktop captures use the browser's default 1280-pixel viewport; mobile captures use a 390 × 844 viewport and include the full page. Some desktop views have the sidebar collapsed to show all card labels. Screenshots are converted from browser JPEG captures to WebP without altering their content.
+The existing Home Assistant captures below use **2026.10.1**, a live Agent and controlled hardware examples. Dashboard captures use Hub **0.21.1** and predate the readable-size template updates.
 
-The Hub-account, system-sharing and outage screenshots, and unused earlier setup captures, retain their earlier capture versions. To reproduce the expanded examples, follow [Testing: setup screenshots](../../TESTING.md#setup-screenshots).
+| Captures | Content |
+| --- | --- |
+| `hub-readonly-account.webp`, `hub-system-sharing.webp` | Creating and sharing access with the Bridge account. |
+| `03-mqtt-broker.webp` through `08-copy-entity-id.webp` | MQTT setup, devices and entity IDs. |
+| `09-dashboard-settings.webp` through `16-detail-enabled.webp` | Dashboard import, SMART metadata and optional-entity enabling. |
+| `overview-*`, `detail-*`, `storage-*` | HA dashboards; desktop width 1280, mobile viewport 390 × 844. |
+
+Reproduce captures with [Testing: setup screenshots](../../TESTING.md#setup-screenshots). They do not establish native Supervisor installation or physical SMART/GPU support.

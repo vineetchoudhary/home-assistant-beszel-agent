@@ -36,60 +36,7 @@ custom_volumes: []
 
 ## Advanced options
 
-### Multiple Hubs and key files
-
-To authorize more than one Hub, use the app's YAML configuration editor and put each Hub's complete public key on its own line:
-
-```yaml
-key: |
-  ssh-ed25519 REPLACE_WITH_PRIMARY_HUB_PUBLIC_KEY
-  ssh-ed25519 REPLACE_WITH_SECOND_HUB_PUBLIC_KEY
-```
-
-Alternatively, copy the public keys into Home Assistant's `/ssl/beszel_authorized_keys` file, one key per line, and configure:
-
-```yaml
-key: ""
-key_file: "/ssl/beszel_authorized_keys"
-```
-
-Both formats allow blank lines and comments starting with `#`. A configured `key_file` takes precedence over `key`. The file must be readable and contain public keys. Missing, empty or comment-only files stop startup. Save and restart the app after changing keys or file contents.
-
-You can also set `KEY` or `KEY_FILE` through `environment_vars` to override the corresponding option. The upstream `BESZEL_AGENT_KEY` and `BESZEL_AGENT_KEY_FILE` names are supported too.
-
-Keep `hub_url` and `token` configured for the primary Hub's outbound WebSocket connection. In each additional Hub, add the system using Home Assistant's IP address and port `45876`. That Hub must be able to reach the Agent over SSH.
-
-### Environment variables
-
-Add [Beszel Agent variables](https://www.beszel.dev/guide/environment-variables#agent) to one `environment_vars` list. Each entry needs a `name` and a nonempty `value`. Quote numbers and booleans. Invalid entries are skipped with a warning.
-
-```yaml
-environment_vars:
-  - name: LOG_LEVEL
-    value: "debug"
-```
-
-### Private HTTPS certificates
-
-For a Hub with a private or self-signed CA, copy its PEM CA certificate into Home Assistant's `/ssl` folder and add this entry to `environment_vars`:
-
-```yaml
-environment_vars:
-  - name: CA_CERT_FILE
-    value: "/ssl/beszel-ca.crt"
-```
-
-Keep the Hub's HTTPS URL, public keys and token configured. Certificate and hostname verification remain enabled. An unreadable or invalid CA file stops startup. Leave `CA_CERT_FILE` unset for HTTP or publicly trusted HTTPS.
-
-### Custom volume checks
-
-**`custom_volumes` does not mount directories or grant disk access.** It only reports whether `container_path` exists inside the app. `host_path` is a label in the startup log. Both fields must be nonempty. The optional `:ro` or `:rw` suffix is ignored during the check.
-
-```yaml
-custom_volumes:
-  - host_path: "/ssl"
-    container_path: "/ssl:ro"
-```
+Use the common Agent instructions for [multiple Hubs and key files](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent/DOCS.md#multiple-hubs-and-key-files), [environment variables](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent/DOCS.md#environment-variables), [private HTTPS certificates](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent/DOCS.md#private-https-certificates) and [custom volume checks](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent/DOCS.md#custom-volume-checks).
 
 ## S.M.A.R.T. configuration
 

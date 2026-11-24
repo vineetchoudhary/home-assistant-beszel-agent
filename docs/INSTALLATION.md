@@ -1,6 +1,6 @@
 # Install Beszel in Home Assistant
 
-These apps require Home Assistant's app store. Choose the [Agent variant](APPS.md) for your hardware. To bring Hub readings into Home Assistant, follow the [Bridge setup guide](../beszel_bridge/DOCS.md).
+Install these apps from the Home Assistant OS app store. Choose the [Agent variant](APPS.md) for your hardware. To bring Hub readings into Home Assistant, use the [Bridge app](../beszel_bridge/DOCS.md) or [standalone Docker Bridge](../beszel_bridge/DOCKER.md).
 
 ## 1. Add the repository
 
@@ -12,9 +12,7 @@ https://github.com/vineetchoudhary/home-assistant-beszel-agent
 
 ![Open Apps in Home Assistant Settings](screenshots/1-ha-settings.webp)
 
-Return to the app store to see the Beszel apps:
-
-![Beszel Hub and Agent variants](screenshots/beszel-apps.jpg)
+![Beszel apps in Home Assistant](screenshots/beszel-apps.jpg)
 
 ## 2. Set up a Hub
 
