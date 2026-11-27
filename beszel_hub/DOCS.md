@@ -21,13 +21,13 @@ Open the Hub through the sidebar or **Open Web UI**. Agents and [Beszel Bridge](
 
 ### Hub URL and base paths
 
-If your public Hub URL is `https://example.com/beszel`, include `/beszel` in Agent and Bridge URLs. Direct access on the Home Assistant host uses `http://<home-assistant-ip>:8090/beszel/`.
+If your public Hub URL is `https://example.com/beszel`, the reverse proxy must remove `/beszel` before forwarding to the Hub. Agents and Bridges that connect through the proxy include `/beszel` in their URL. Those that connect straight to port `8090` use `http://<home-assistant-ip>:8090` without it. With a base path set, open the Hub through the public URL or the Home Assistant panel. The direct port then serves only the API.
 
 In `environment_vars`, `APP_URL` or `BESZEL_HUB_APP_URL` overrides `app_url`.
 
 ### Automatic login through Home Assistant
 
-Create a Beszel user and set `ingress_user: "you@example.com"` in the app's YAML configuration. Anyone who opens the panel gets that account's access. Use a `readonly` account for shared viewing. Direct access still uses normal login. Clear `ingress_user` and restart to restore panel login.
+Create a Beszel user and set `ingress_user: "you@example.com"` in the app's YAML configuration. Anyone who opens the panel gets that account's access. Use a `readonly` account for shared viewing. Direct access still uses normal login. Remove the `ingress_user` line and restart to restore panel login. An empty value is rejected.
 
 ### Environment variables
 
