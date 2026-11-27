@@ -42,7 +42,7 @@ app_watchdog_enabled() {
         return 1
     fi
 
-    if printf '%s' "${app_info}" | tr -d '\n' | grep -q '"watchdog":[[:space:]]*true'; then
+    if [[ "${app_info}" =~ \"watchdog\":[[:space:]]*true ]]; then
         return 0
     fi
 
@@ -68,7 +68,7 @@ start_healthcheck_server() {
 
     if command -v httpd >/dev/null 2>&1; then
         httpd_cmd=("$(command -v httpd)" -f -p "${health_port}" -h "${health_root}")
-    elif command -v busybox >/dev/null 2>&1 && busybox --list 2>/dev/null | grep -qx 'httpd'; then
+    elif command -v busybox >/dev/null 2>&1 && grep -qx 'httpd' < <(busybox --list 2>/dev/null); then
         httpd_cmd=("$(command -v busybox)" httpd -f -p "${health_port}" -h "${health_root}")
     else
         bashio::log.warning "Healthcheck server disabled: no httpd implementation found; Beszel Agent will continue running"
@@ -83,9 +83,9 @@ start_healthcheck_server() {
     (
         while true; do
             httpd_output="$("${httpd_cmd[@]}" 2>&1 || true)"
-            if printf '%s' "${httpd_output}" | grep -qi 'Address in use'; then
+            if grep -qi 'Address in use' <<< "${httpd_output}"; then
                 bashio::log.error "Healthcheck server failed to bind port ${health_port}: ${httpd_output}"
-                bashio::log.error "Change the watchdog port or disable the watchdog, otherwise Home Assistant may keep restarting this app in a loop."
+                bashio::log.error "Port ${health_port} is not configurable. Stop the service using it or disable Watchdog on the Info tab, otherwise Home Assistant may keep restarting this app in a loop."
             elif [ -n "${httpd_output}" ]; then
                 bashio::log.warning "Healthcheck server exited: ${httpd_output}"
             fi
