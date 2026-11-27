@@ -35,8 +35,8 @@ options:
 schema:
   key: password?
   key_file: str?
-  hub_url: str
-  token: password
+  hub_url: str?
+  token: password?
   environment_vars:
     - name: str
       value: str

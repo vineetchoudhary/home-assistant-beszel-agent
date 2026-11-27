@@ -29,8 +29,8 @@ custom_volumes: []
 | --- | --- | --- |
 | `key` | `""` | Hub's complete SSH public key. For multiple Hubs, use one key per line. Required unless a key file is configured. |
 | `key_file` | `""` | File of public keys inside the app, such as `/ssl/beszel_authorized_keys`. Takes precedence over `key`. |
-| `hub_url` | `""`, required | Direct HTTP or HTTPS Hub URL, including its port and any base path. Home Assistant Ingress URLs do not work here. |
-| `token` | `""`, required | Secret registration token from **Add System**. |
+| `hub_url` | `""` | Direct HTTP or HTTPS Hub URL, including its port and any base path. Home Assistant Ingress URLs do not work here. Set it together with `token`, or leave both empty for SSH-only use with one or more Hubs. |
+| `token` | `""` | Secret registration token from **Add System**. Set it together with `hub_url`, or leave both empty. |
 | `environment_vars` | `[]` | Optional Beszel settings, supplied as `name` and `value` pairs. |
 | `custom_volumes` | `[]` | Optional checks for paths already visible inside the app. Leave empty for normal use. |
 
@@ -42,7 +42,7 @@ To authorize more than one Hub, use the app's YAML configuration editor and put 
 
 ```yaml
 key: |
-  ssh-ed25519 REPLACE_WITH_PRIMARY_HUB_PUBLIC_KEY
+  ssh-ed25519 REPLACE_WITH_FIRST_HUB_PUBLIC_KEY
   ssh-ed25519 REPLACE_WITH_SECOND_HUB_PUBLIC_KEY
 ```
 
@@ -57,7 +57,7 @@ Both formats allow blank lines and comments starting with `#`. A configured `key
 
 You can also set `KEY` or `KEY_FILE` through `environment_vars` to override the corresponding option. The upstream `BESZEL_AGENT_KEY` and `BESZEL_AGENT_KEY_FILE` names are supported too.
 
-Keep `hub_url` and `token` configured for the primary Hub's outbound WebSocket connection. In each additional Hub, add the system using Home Assistant's IP address and port `45876`. That Hub must be able to reach the Agent over SSH.
+For more than one Hub, leave `hub_url` and `token` empty and list every Hub's key. In each Hub, add the system using Home Assistant's IP address and port `45876`. Every Hub must be able to reach the Agent over SSH. With `hub_url` and `token` set, the Agent serves that one Hub and stops listening for SSH while connected.
 
 ### Environment variables
 
@@ -104,7 +104,7 @@ Run only one Agent variant at a time because they share ports. Include the app i
 
 | Problem | Check |
 | --- | --- |
-| App will not start | Configure `key` or `key_file`, plus `hub_url` and `token`, then check the app's Log tab. |
+| App will not start | Configure `key` or `key_file`. Set `hub_url` and `token` together or leave both empty, then check the app's Log tab. |
 | No readings in the Hub | Check the Hub URL, public key, token and network connection. |
 | HTTPS or `CA_CERT_FILE` error | Check the Hub hostname, PEM CA file and its `/ssl` path. |
 | Missing app statistics | Disable Protection mode. |

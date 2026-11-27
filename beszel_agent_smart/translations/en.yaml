@@ -7,10 +7,10 @@ configuration:
     description: "Path to a public key file, such as /ssl/beszel_authorized_keys. Overrides the public key field."
   hub_url:
     name: Hub URL
-    description: "Direct Hub URL, including port and base path. Do not use a Home Assistant Ingress URL."
+    description: "Direct Hub URL, including port and base path. Do not use a Home Assistant Ingress URL. Leave empty with the token for SSH-only use with one or more Hubs."
   token:
     name: Registration token
-    description: "System registration token from the Hub's Add System dialog."
+    description: "System registration token from the Hub's Add System dialog. Leave empty with the Hub URL for SSH-only use with one or more Hubs."
   environment_vars:
     name: Environment variables
     description: "Optional Beszel Agent settings as name/value pairs."

@@ -117,34 +117,23 @@ if [ -z "$KEY_FILE" ] && supervisor_api_available && bashio::config.has_value 'k
     KEY_FILE="$(bashio::config 'key_file' 2>/dev/null || true)"
 fi
 
+# Both are optional: an unset option reads back as the string "null", so only
+# take a value that is really there. The mode is decided further down.
 HUB_URL=""
 if [ -n "${BESZEL_HUB_URL:-}" ]; then
     bashio::log.info "Using HUB_URL from environment variable (test mode)"
     HUB_URL="$BESZEL_HUB_URL"
-elif supervisor_api_available; then
+elif supervisor_api_available && bashio::config.has_value 'hub_url'; then
     HUB_URL="$(bashio::config 'hub_url' 2>/dev/null || true)"
-fi
-if [ -z "$HUB_URL" ]; then
-    die "Configuration error: 'hub_url' is required but not set"
 fi
 
 TOKEN=""
 if [ -n "${BESZEL_TOKEN:-}" ]; then
     bashio::log.info "Using TOKEN from environment variable (test mode)"
     TOKEN="$BESZEL_TOKEN"
-elif supervisor_api_available; then
+elif supervisor_api_available && bashio::config.has_value 'token'; then
     TOKEN="$(bashio::config 'token' 2>/dev/null || true)"
 fi
-if [ -z "$TOKEN" ]; then
-    die "Configuration error: 'token' is required but not set"
-fi
-
-# Export environment variables
-export HUB_URL
-export TOKEN
-
-bashio::log.info "Hub URL: ${HUB_URL}"
-bashio::log.info "Token configured"
 
 # Set custom environment variables dynamically
 if supervisor_api_available && bashio::config.has_value 'environment_vars'; then
@@ -193,6 +182,27 @@ elif printf '%s\n' "$KEY" | grep -E '^[[:space:]]*[^#[:space:]]' >/dev/null; the
     AGENT_ARGS=(-key "$KEY")
 else
     die "Configuration error: either 'key' or 'key_file' is required"
+fi
+
+# Choose the connection mode after custom environment variables, from the values
+# the Agent will read. Upstream checks the BESZEL_AGENT_ names first.
+HUB_URL="${BESZEL_AGENT_HUB_URL:-${HUB_URL:-}}"
+TOKEN="${BESZEL_AGENT_TOKEN:-${TOKEN:-}}"
+if [ -n "$HUB_URL" ] && [ -n "$TOKEN" ]; then
+    # The Agent dials this one Hub and stops listening for SSH while connected.
+    export HUB_URL
+    export TOKEN
+    bashio::log.info "Hub URL: ${HUB_URL}"
+    bashio::log.info "Token configured"
+elif [ -z "$HUB_URL" ] && [ -z "$TOKEN" ]; then
+    # Upstream reads an exported empty HUB_URL as an invalid URL rather than as
+    # unset, so remove every name to start the Agent in its SSH-only mode.
+    unset HUB_URL TOKEN BESZEL_AGENT_HUB_URL BESZEL_AGENT_TOKEN
+    bashio::log.info "SSH-only mode: 'hub_url' and 'token' are empty. The Agent accepts SSH connections from the configured Hub keys on port 45876. Each Hub must add this system by address and port."
+elif [ -n "$HUB_URL" ]; then
+    die "Configuration error: 'hub_url' is set but 'token' is empty. Set both, or leave both empty for SSH-only mode"
+else
+    die "Configuration error: 'token' is set but 'hub_url' is empty. Set both, or leave both empty for SSH-only mode"
 fi
 
 # Report on the custom_volumes option.

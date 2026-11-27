@@ -49,8 +49,8 @@ custom_volumes: []
 | --- | --- | --- |
 | `key` | `""` | Hub's complete SSH public key. For multiple Hubs, use one key per line. Required unless a key file is configured. |
 | `key_file` | `""` | File of public keys inside the app, such as `/ssl/beszel_authorized_keys`. Takes precedence over `key`. |
-| `hub_url` | `""`, required | Direct HTTP or HTTPS Hub URL, including its port and any base path. Home Assistant Ingress URLs do not work here. |
-| `token` | `""`, required | Secret registration token from **Add System**. |
+| `hub_url` | `""` | Direct HTTP or HTTPS Hub URL, including its port and any base path. Home Assistant Ingress URLs do not work here. Set it together with `token`, or leave both empty for SSH-only use with one or more Hubs. |
+| `token` | `""` | Secret registration token from **Add System**. Set it together with `hub_url`, or leave both empty. |
 | `environment_vars` | `[]` | Optional Beszel settings, supplied as `name` and `value` pairs. |
 | `custom_volumes` | `[]` | Optional checks for paths already visible inside the app. Leave empty for normal use. |
 
@@ -92,7 +92,7 @@ Run only one Agent variant at a time because they share ports. Include the app i
 
 | Problem | Check |
 | --- | --- |
-| App will not start | Configure `key` or `key_file`, plus `hub_url` and `token`, then check the app's Log tab. |
+| App will not start | Configure `key` or `key_file`. Set `hub_url` and `token` together or leave both empty, then check the app's Log tab. |
 | No readings in the Hub | Check the Hub URL, public key, token and network connection. |
 | HTTPS or `CA_CERT_FILE` error | Check the Hub hostname, PEM CA file and its `/ssl` path. |
 | Missing app statistics | Disable Protection mode. |

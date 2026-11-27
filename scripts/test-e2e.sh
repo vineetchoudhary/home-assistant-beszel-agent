@@ -9,6 +9,7 @@
 #
 #   ./scripts/test-e2e.sh                  # hub + the standard agent
 #   ./scripts/test-e2e.sh --all-agents     # hub + every agent variant at once
+#   ./scripts/test-e2e.sh --multi-hub      # two hubs reading one SSH-only agent
 #   ./scripts/test-e2e.sh --all-agents --keep   # leave it all up to browse
 #   ./scripts/test-e2e.sh --clean               # remove anything a previous run left
 #
@@ -22,6 +23,7 @@ cd "${REPO_ROOT}" || exit 1
 HUB_APP="beszel_hub"
 AGENT_APPS="beszel_agent"
 ALL_AGENTS=0
+MULTI_HUB=0
 KEEP=0
 CLEAN_ONLY=0
 
@@ -29,13 +31,14 @@ USER_EMAIL="e2e@example.com"
 USER_PASSWORD="e2e-test-password"
 
 usage() {
-    sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     cat <<'EOF'
 
 Options:
   --hub <dir>     Hub app to run (default: beszel_hub)
   --agent <dir>   Agent app to run; repeatable
   --all-agents    Run every beszel_agent* variant against the one Hub
+  --multi-hub     Run two Hubs that both connect to one Agent in SSH-only mode
   --keep          Leave the hub and agents running, and print how to reach them
   --clean         Remove containers, networks and images left by any previous run
   -h, --help      Show this help
@@ -49,6 +52,7 @@ while [ $# -gt 0 ]; do
         --agent)      if [ "${AGENTS_OVERRIDDEN}" -eq 0 ]; then AGENT_APPS=""; AGENTS_OVERRIDDEN=1; fi
                       AGENT_APPS="${AGENT_APPS} ${2%/}"; shift ;;
         --all-agents) ALL_AGENTS=1 ;;
+        --multi-hub)  MULTI_HUB=1 ;;
         --keep)       KEEP=1 ;;
         --clean)      CLEAN_ONLY=1 ;;
         -h|--help)    usage; exit 0 ;;
@@ -56,6 +60,15 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+if [ "${MULTI_HUB}" -eq 1 ]; then
+    # shellcheck disable=SC2086  # deliberate word splitting
+    set -- ${AGENT_APPS}
+    if [ "${ALL_AGENTS}" -eq 1 ] || [ $# -ne 1 ]; then
+        echo "--multi-hub runs one Agent: use at most one --agent and no --all-agents." >&2
+        exit 2
+    fi
+fi
 
 if [ "${ALL_AGENTS}" -eq 1 ]; then
     AGENT_APPS=""
@@ -82,23 +95,20 @@ head1() { printf '\n%s==> %s%s\n' "${C_BLU}" "$*" "${C_OFF}"; }
 RUN_ID="$$"
 NETWORK="beszel-e2e-${RUN_ID}"
 HUB_NAME="beszel-e2e-hub-${RUN_ID}"
+HUB2_NAME="beszel-e2e-hub2-${RUN_ID}"
 CONTAINERS=""
 IMAGES=""
 TMPROOT="$(mktemp -d)"
 
-# shellcheck disable=SC2329  # invoked via the EXIT/INT/TERM trap
-cleanup() {
-    if [ "${KEEP}" -eq 1 ]; then
-        head1 "Environment left running (--keep)"
-        printf '  %-12s %s\n' "Hub UI" "${HUB_URL_HOST}"
-        printf '  %-12s %s / %s\n' "Login" "${USER_EMAIL}" "${USER_PASSWORD}"
-
-        # Ask the hub what it can actually see, rather than listing what we
-        # started - that is the interesting part when poking around by hand.
-        if [ -n "${AUTH_TOKEN:-}" ]; then
-            systems="$(hub_api -H "Authorization: ${AUTH_TOKEN}" \
-                "${HUB_URL_HOST}/api/collections/systems/records?perPage=100" \
-                | python3 -c "
+# Ask a hub what it can actually see, rather than listing what we started -
+# that is the interesting part when poking around by hand.
+# Arguments: hub URL, auth token, what to call the hub.
+# shellcheck disable=SC2329  # invoked via cleanup
+keep_systems() {
+    [ -n "$2" ] || return 0
+    systems="$(hub_api -H "Authorization: $2" \
+        "$1/api/collections/systems/records?perPage=100" \
+        | python3 -c "
 import json,sys
 try:
     d = json.load(sys.stdin)
@@ -106,9 +116,26 @@ except Exception:
     sys.exit(0)
 for i in d.get('items', []):
     print('    %-28s %s' % (i.get('name'), i.get('status')))" 2>/dev/null)"
-            if [ -n "${systems}" ]; then
-                printf '\n  Systems reporting to this hub:\n%s\n' "${systems}"
-            fi
+    if [ -n "${systems}" ]; then
+        printf '\n  Systems reporting to %s:\n%s\n' "$3" "${systems}"
+    fi
+}
+
+# shellcheck disable=SC2329  # invoked via the EXIT/INT/TERM trap
+cleanup() {
+    if [ "${KEEP}" -eq 1 ]; then
+        head1 "Environment left running (--keep)"
+        printf '  %-12s %s\n' "Hub UI" "${HUB_URL_HOST}"
+        if [ "${MULTI_HUB}" -eq 1 ]; then
+            printf '  %-12s %s\n' "Hub 2 UI" "${HUB2_URL_HOST}"
+        fi
+        printf '  %-12s %s / %s\n' "Login" "${USER_EMAIL}" "${USER_PASSWORD}"
+
+        if [ "${MULTI_HUB}" -eq 1 ]; then
+            keep_systems "${HUB_URL_HOST}" "${AUTH_TOKEN:-}" "hub 1"
+            keep_systems "${HUB2_URL_HOST}" "${AUTH2_TOKEN:-}" "hub 2"
+        else
+            keep_systems "${HUB_URL_HOST}" "${AUTH_TOKEN:-}" "this hub"
         fi
 
         printf '\n  %-12s %s\n' "Network" "${NETWORK}"
@@ -208,6 +235,9 @@ free_port() {
 }
 HUB_PORT="$(free_port 18300)"
 HUB_URL_HOST="http://127.0.0.1:${HUB_PORT}"
+# Only --multi-hub starts a second hub.
+HUB2_PORT="$(free_port $((HUB_PORT + 1)))"
+HUB2_URL_HOST="http://127.0.0.1:${HUB2_PORT}"
 
 # The hub is published on a free host port so this can use the host's curl.
 # Spawning a container per API call made the polling loops an order of
@@ -247,6 +277,251 @@ for a in ${AGENT_APPS}; do
     AGENT_IMAGES="${AGENT_IMAGES} ${a}=${img}"
     pass "${a}: built"
 done
+
+# ---------------------------------------------------------------------------
+# --multi-hub
+#
+# An Agent given a Hub URL and token dials that Hub and stops its SSH listener
+# while the WebSocket is connected, so no other Hub can reach it. Given neither,
+# it only listens for SSH and every Hub whose key it holds can connect. This
+# mode proves the second arrangement: two Hubs reading one Agent at once.
+# ---------------------------------------------------------------------------
+
+# Start one hub and wait for it. Arguments: label, container name, network
+# alias, host port.
+start_hub() {
+    CONTAINERS="${CONTAINERS} $2"
+    docker run -d --name "$2" --network "${NETWORK}" --network-alias "$3" \
+        -p "$4:8090" \
+        --platform "$(app_platform "${HUB_APP}")" \
+        -e BESZEL_HUB_USER_EMAIL="${USER_EMAIL}" \
+        -e BESZEL_HUB_USER_PASSWORD="${USER_PASSWORD}" \
+        "${HUB_IMAGE}" >/dev/null 2>&1
+
+    for _ in $(seq 1 45); do
+        if [ "$(hub_api -o /dev/null -w '%{http_code}' "http://127.0.0.1:$4/api/health")" = "200" ]; then
+            pass "$1 is serving /api/health"
+            return 0
+        fi
+        sleep 1
+    done
+    fail "$1 never became healthy"
+    docker logs "$2" 2>&1 | tail -20 | sed 's/^/        /'
+    return 1
+}
+
+# Log in to one hub and read its SSH public key, leaving the results in
+# LOGIN_TOKEN, LOGIN_USER and LOGIN_KEY. Arguments: label, hub URL.
+hub_login() {
+    _json="$(hub_api -X POST -H 'Content-Type: application/json' \
+        -d "{\"identity\":\"${USER_EMAIL}\",\"password\":\"${USER_PASSWORD}\"}" \
+        "$2/api/collections/users/auth-with-password")"
+    LOGIN_TOKEN="$(printf '%s' "${_json}" | json_get token)"
+    LOGIN_USER="$(printf '%s' "${_json}" | json_get record.id)"
+    if [ -z "${LOGIN_TOKEN}" ] || [ -z "${LOGIN_USER}" ]; then
+        fail "$1: could not authenticate as ${USER_EMAIL}"
+        printf '        %s\n' "${_json}"
+        return 1
+    fi
+    LOGIN_KEY="$(hub_api -H "Authorization: ${LOGIN_TOKEN}" "$2/api/beszel/info" | json_get key)"
+    if [ -z "${LOGIN_KEY}" ]; then
+        fail "$1: could not read the hub public key from /api/beszel/info"
+        return 1
+    fi
+    pass "$1: authenticated and fetched its SSH public key (${LOGIN_KEY%% *} ...)"
+}
+
+# Add the agent to one hub the way Add System does for a system the hub dials:
+# by address and port. Arguments: label, hub URL, auth token, user id.
+add_system() {
+    _json="$(hub_api -X POST -H "Authorization: $3" -H 'Content-Type: application/json' \
+        -d "{\"name\":\"${AGENT_HOST}\",\"host\":\"${AGENT_IP}\",\"port\":\"45876\",\"users\":[\"$4\"]}" \
+        "$2/api/collections/systems/records")"
+    if [ -z "$(printf '%s' "${_json}" | json_get id 2>/dev/null)" ]; then
+        fail "$1: could not add ${AGENT_HOST}"
+        printf '        %s\n' "${_json}"
+        return 1
+    fi
+    pass "$1: added ${AGENT_HOST} at ${AGENT_IP}:45876"
+}
+
+# Read the agent's system as one hub sees it: its status, the agent version
+# from the last reading, and how many stats records the hub has stored for it.
+# Arguments: hub URL, auth token.
+hub_system() {
+    _rec="$(hub_api -H "Authorization: $2" \
+        "$1/api/collections/systems/records?filter=(name='${AGENT_HOST}')")"
+    SYS_STATUS="$(printf '%s' "${_rec}" | json_get items.0.status 2>/dev/null)"
+    SYS_VERSION="$(printf '%s' "${_rec}" | json_get items.0.info.v 2>/dev/null)"
+    _id="$(printf '%s' "${_rec}" | json_get items.0.id 2>/dev/null)"
+    SYS_STATS="$(hub_api -H "Authorization: $2" \
+        "$1/api/collections/system_stats/records?perPage=1&filter=(system='${_id}')" \
+        | json_get totalItems 2>/dev/null)"
+    SYS_STATUS="${SYS_STATUS:-not added}"
+    SYS_STATS="${SYS_STATS:-0}"
+}
+
+# True when both hubs show the agent up, with a reading from it and at least
+# the given number of stored stats records. Arguments: minimum for hub 1,
+# minimum for hub 2. Leaves each hub's view in SEEN1 and SEEN2.
+both_hubs_reading() {
+    hub_system "${HUB_URL_HOST}" "${AUTH_TOKEN}"
+    STATUS1="${SYS_STATUS}"; VERSION1="${SYS_VERSION}"; STATS1="${SYS_STATS}"
+    hub_system "${HUB2_URL_HOST}" "${AUTH2_TOKEN}"
+    STATUS2="${SYS_STATUS}"; VERSION2="${SYS_VERSION}"; STATS2="${SYS_STATS}"
+    SEEN1="hub 1: ${STATUS1}, ${STATS1} stats record(s), agent ${VERSION1:-unknown}"
+    SEEN2="hub 2: ${STATUS2}, ${STATS2} stats record(s), agent ${VERSION2:-unknown}"
+    [ "${STATUS1}" = "up" ] && [ "${STATUS2}" = "up" ] \
+        && [ -n "${VERSION1}" ] && [ -n "${VERSION2}" ] \
+        && [ "${STATS1}" -ge "$1" ] && [ "${STATS2}" -ge "$2" ]
+}
+
+if [ "${MULTI_HUB}" -eq 1 ]; then
+    # -----------------------------------------------------------------------
+    head1 "Start two Hubs"
+    # -----------------------------------------------------------------------
+    start_hub "hub 1" "${HUB_NAME}" hub "${HUB_PORT}" || exit 1
+    start_hub "hub 2" "${HUB2_NAME}" hub2 "${HUB2_PORT}" || exit 1
+
+    # -----------------------------------------------------------------------
+    head1 "Authenticate against each Hub API"
+    # -----------------------------------------------------------------------
+    hub_login "hub 1" "${HUB_URL_HOST}" || exit 1
+    AUTH_TOKEN="${LOGIN_TOKEN}"; USER_ID="${LOGIN_USER}"; HUB_KEY="${LOGIN_KEY}"
+    hub_login "hub 2" "${HUB2_URL_HOST}" || exit 1
+    AUTH2_TOKEN="${LOGIN_TOKEN}"; USER2_ID="${LOGIN_USER}"; HUB2_KEY="${LOGIN_KEY}"
+
+    # With one shared key the agent would not have to authorize two hubs.
+    if [ "${HUB_KEY}" = "${HUB2_KEY}" ]; then
+        fail "both hubs use the same SSH key"
+        exit 1
+    fi
+    pass "the hubs have different SSH keys"
+
+    # -----------------------------------------------------------------------
+    head1 "Start one agent in SSH-only mode"
+    # -----------------------------------------------------------------------
+    pair="${AGENT_IMAGES# }"
+    app="${pair%%=*}"
+    img="${pair##*=}"
+    AGENT_HOST="e2e-${app}"
+    cname="beszel-e2e-${app}-${RUN_ID}"
+    CONTAINERS="${CONTAINERS} ${cname}"
+
+    # Both keys, one per line, and neither BESZEL_HUB_URL nor BESZEL_TOKEN.
+    docker run -d --name "${cname}" --network "${NETWORK}" --hostname "${AGENT_HOST}" \
+        --platform "$(app_platform "${app}")" \
+        -e BESZEL_KEY="${HUB_KEY}
+${HUB2_KEY}" \
+        "${img}" >/dev/null 2>&1
+
+    listening=0
+    for _ in $(seq 1 30); do
+        agent_log="$(docker logs "${cname}" 2>&1)"
+        if grep -q 'Starting SSH server' <<<"${agent_log}"; then listening=1; break; fi
+        [ "$(docker inspect "${cname}" --format '{{.State.Running}}' 2>/dev/null)" = "true" ] || break
+        sleep 1
+    done
+    if [ "${listening}" -ne 1 ]; then
+        fail "${app}: did not start its SSH server without a Hub URL and token"
+        docker logs "${cname}" 2>&1 | tail -15 | sed 's/^/        /'
+        exit 1
+    fi
+    if grep -q 'SSH-only mode' <<<"${agent_log}"; then
+        pass "${app}: started in SSH-only mode as host '${AGENT_HOST}'"
+    else
+        fail "${app}: is listening for SSH but did not report SSH-only mode"
+    fi
+
+    # Home Assistant's Watchdog restarts the app when this command fails, so
+    # it must pass while the agent is only waiting for hubs.
+    if docker exec "${cname}" /usr/local/bin/agent health >/dev/null 2>&1; then
+        pass "${app}: health check passes before any hub connects"
+    else
+        fail "${app}: health check fails before any hub connects"
+    fi
+
+    # -----------------------------------------------------------------------
+    head1 "Add the system in each Hub"
+    # -----------------------------------------------------------------------
+    AGENT_IP="$(docker inspect "${cname}" \
+        --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null)"
+    if [ -z "${AGENT_IP}" ]; then
+        fail "${app}: could not read the agent container's address"
+        exit 1
+    fi
+    add_system "hub 1" "${HUB_URL_HOST}" "${AUTH_TOKEN}" "${USER_ID}" || exit 1
+    add_system "hub 2" "${HUB2_URL_HOST}" "${AUTH2_TOKEN}" "${USER2_ID}" || exit 1
+
+    # -----------------------------------------------------------------------
+    head1 "Verify both Hubs read the agent at the same time"
+    # -----------------------------------------------------------------------
+    # A hub waits about ten seconds for a new system to dial in before it
+    # connects over SSH itself. It then polls once a minute and stores a stats
+    # record each time.
+    reading=0
+    for _ in $(seq 1 45); do
+        if both_hubs_reading 1 1; then reading=1; break; fi
+        sleep 2
+    done
+    if [ "${reading}" -eq 1 ]; then
+        pass "first check: both hubs report ${AGENT_HOST} up with stored stats"
+        info "${SEEN1}"
+        info "${SEEN2}"
+
+        # Both hubs being up once could be one lucky poll each. Wait until each
+        # has polled again, so a connection that was dropped cannot pass.
+        FIRST_STATS1="${STATS1}"
+        FIRST_STATS2="${STATS2}"
+        reading=0
+        for _ in $(seq 1 50); do
+            if both_hubs_reading $((FIRST_STATS1 + 1)) $((FIRST_STATS2 + 1)); then
+                reading=1; break
+            fi
+            sleep 2
+        done
+        if [ "${reading}" -eq 1 ]; then
+            pass "second check: both hubs polled again and still report ${AGENT_HOST} up"
+        else
+            fail "second check: the hubs did not both keep reading ${AGENT_HOST}"
+        fi
+        info "${SEEN1}"
+        info "${SEEN2}"
+    else
+        fail "first check: the hubs never both reported ${AGENT_HOST} up with stored stats"
+        info "${SEEN1}"
+        info "${SEEN2}"
+    fi
+
+    agent_log="$(docker logs "${cname}" 2>&1)"
+    if grep -q 'WebSocket' <<<"${agent_log}"; then
+        fail "${app}: the agent log mentions a WebSocket connection"
+        grep 'WebSocket' <<<"${agent_log}" | tail -5 | sed 's/^/        /'
+    else
+        pass "${app}: never opened or attempted a WebSocket connection"
+    fi
+
+    if docker exec "${cname}" /usr/local/bin/agent health >/dev/null 2>&1; then
+        pass "${app}: health check passes with both hubs connected"
+    else
+        fail "${app}: health check fails with both hubs connected"
+    fi
+
+    if [ "${FAILURES}" -ne 0 ]; then
+        docker logs "${cname}" 2>&1 | tail -15 | sed 's/^/        /'
+    fi
+
+    # -----------------------------------------------------------------------
+    head1 "Summary"
+    # -----------------------------------------------------------------------
+    printf '  hubs: 2 x %s, agent: %s (SSH-only)\n' "${HUB_APP}" "${app}"
+    if [ "${FAILURES}" -eq 0 ]; then
+        printf '  %sEnd-to-end test passed%s\n\n' "${C_GRN}" "${C_OFF}"
+        exit 0
+    fi
+    printf '  %s%d check(s) failed%s\n\n' "${C_RED}" "${FAILURES}" "${C_OFF}"
+    exit 1
+fi
 
 # ---------------------------------------------------------------------------
 head1 "Start the Hub"

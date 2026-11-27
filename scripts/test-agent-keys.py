@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test Agent key sources with real Bashio and SSH authentication.
+"""Test Agent key sources and connection modes with real Bashio and SSH authentication.
 
 Uses the standard Agent image with each variant's actual startup script mounted
 in turn. This checks authentication without requiring GPU or S.M.A.R.T. devices.
@@ -45,7 +45,7 @@ def ssh_authenticates(port, key):
 
 
 def check_case(image, app, work, network, options, accepted=(), rejected=(), error=None,
-               environment=None, user=None):
+               environment=None, user=None, logged=(), not_logged=(), absent_env=()):
     options_file = work / "supervisor" / "addons" / "self" / "options" / "config"
     config = {
         "hub_url": "http://127.0.0.1:1", "token": "key-regression-test",
@@ -87,6 +87,21 @@ def check_case(image, app, work, network, options, accepted=(), rejected=(), err
             time.sleep(0.1)
         else:
             raise AssertionError(f"Agent did not reach expected startup state\n{logs}")
+
+        # The Agent reports its WebSocket client before it starts the SSH
+        # server, so this snapshot already holds any connection-mode message.
+        for text in logged:
+            assert text in logs, f"Expected log text is missing: {text!r}\n{logs}"
+        for text in not_logged:
+            assert text not in logs, f"Unexpected log text: {text!r}\n{logs}"
+        if absent_env:
+            # run.sh execs the Agent, so PID 1 carries the environment it reads.
+            process = run("docker", "exec", container, "cat", "/proc/1/cmdline",
+                          "/proc/1/environ").stdout.split(b"\0")
+            assert process[0] == b"/usr/local/bin/agent", f"PID 1 is not the Agent: {process[0]}"
+            names = {item.split(b"=", 1)[0].decode() for item in process if b"=" in item}
+            leaked = sorted(names.intersection(absent_env))
+            assert not leaked, f"Agent environment still has: {', '.join(leaked)}"
 
         address = run("docker", "port", container, "45876/tcp").stdout.decode().strip()
         port = int(address.rsplit(":", 1)[1])
@@ -156,6 +171,14 @@ def main():
             (ssl / "unreadable").chmod(0)
             key_file = "/ssl/hub keys"
             both = {"accepted": keys[:2], "rejected": keys[2:]}
+            # An exported empty HUB_URL makes the Agent warn about its WebSocket
+            # client, so SSH-only mode must log nothing about WebSocket at all.
+            ssh_only = {
+                **both, "logged": ["SSH-only mode"], "not_logged": ["Hub URL:", "WebSocket"],
+                "absent_env": ["HUB_URL", "TOKEN", "BESZEL_AGENT_HUB_URL", "BESZEL_AGENT_TOKEN"],
+            }
+            hub = {"name": "HUB_URL", "value": "http://127.0.0.1:1"}
+            token = {"name": "TOKEN", "value": "key-regression-test"}
 
             cases = [
                 ("legacy single key", {"key": public[0]},
@@ -207,6 +230,24 @@ def main():
                  {"error": "contains no public keys"}),
                 ("malformed key file", {"key_file": "/ssl/invalid"},
                  {"error": "Failed to load public keys"}),
+                ("SSH-only with two Hub keys", {
+                    "hub_url": "", "token": "", "key": multiple,
+                }, ssh_only),
+                ("SSH-only with the options removed", {
+                    "hub_url": None, "token": None, "key_file": key_file,
+                }, ssh_only),
+                ("hub_url without a token", {"token": "", "key": multiple},
+                 {"error": "'hub_url' is set but 'token' is empty"}),
+                ("token without a hub_url", {"hub_url": "", "key": multiple},
+                 {"error": "'token' is set but 'hub_url' is empty"}),
+                ("HUB_URL environment override without a token", {
+                    "hub_url": "", "token": "", "key": multiple, "environment_vars": [hub],
+                }, {"error": "'hub_url' is set but 'token' is empty"}),
+                ("HUB_URL and TOKEN environment overrides", {
+                    "hub_url": "", "token": "", "key": multiple,
+                    "environment_vars": [hub, token],
+                }, {**both, "logged": ["Hub URL: http://127.0.0.1:1", "Token configured"],
+                    "not_logged": ["SSH-only mode"]}),
             ]
             for app in apps:
                 for name, options, expectations in cases:
