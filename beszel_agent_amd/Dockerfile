@@ -15,7 +15,10 @@ RUN set -eu && \
     # AMD GPU stats come from sysfs, so no vendor tooling is needed. libdrm carries
     # amdgpu.ids, which the agent reads to turn PCI ids into readable GPU names.
     apk add --no-cache libdrm smartmontools busybox-extras && \
-    apk add --no-cache -X https://dl-cdn.alpinelinux.org/alpine/edge/testing nvtop && \
+    # nvtop only lives in edge/testing. Its aarch64 build links libqcnpuperf,
+    # which is published in edge/community.
+    apk add --no-cache -X https://dl-cdn.alpinelinux.org/alpine/edge/testing \
+        -X https://dl-cdn.alpinelinux.org/alpine/edge/community nvtop && \
     echo "[INFO] Installed libdrm (amdgpu.ids) and nvtop for GPU monitoring" && \
     echo "[INFO] Installed smartmontools for S.M.A.R.T. monitoring" && \
     echo "[INFO] Installed busybox-extras for watchdog health endpoint" && \
