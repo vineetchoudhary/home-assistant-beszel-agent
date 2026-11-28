@@ -290,9 +290,18 @@ func recordTime(o rawObject, field string) time.Time {
 		return t
 	}
 	if v, ok := o.uint(field); ok && v > 0 && v <= math.MaxInt64 {
-		return time.UnixMilli(int64(v)).UTC()
+		return encodableTime(time.UnixMilli(int64(v)).UTC())
 	}
 	return time.Time{}
+}
+
+// encodableTime drops an instant that RFC 3339 cannot express. Encoding one
+// fails the whole JSON document that contains it, such as the reading status.
+func encodableTime(t time.Time) time.Time {
+	if year := t.Year(); year < 1 || year > 9999 {
+		return time.Time{}
+	}
+	return t
 }
 
 func cloneAttrs(attrs map[string]any) map[string]any {

@@ -73,7 +73,10 @@ func (b *telemetry) monitorMetrics(result collectionResult, probes map[string]co
 		}
 		cert := obj(monitor["certInfo"])
 		if expiry, ok := cert.uint("expires"); ok && expiry > 0 && expiry <= math.MaxInt64 {
-			expires := time.UnixMilli(int64(expiry)).UTC()
+			expires := encodableTime(time.UnixMilli(int64(expiry)).UTC())
+			if expires.IsZero() {
+				continue
+			}
 			// This timestamp is a future expiry, not the measurement's source time.
 			b.add("network_monitors", id, "certificate_expiry", label+" certificate expiry", expires.Format(time.RFC3339Nano), "", "timestamp", "", source, ttl, false, true, metadata(cert, "issuer"))
 			b.gauge("network_monitors", id, "certificate_days_remaining", label+" certificate days remaining", math.Floor(expires.Sub(b.now).Hours()/24), true, "d", "duration", source, ttl, false, metadata(cert, "issuer"))
@@ -92,7 +95,10 @@ func (b *telemetry) packageMetrics(result collectionResult) {
 	if !checkedOK || checked == 0 || checked > math.MaxInt64 {
 		return
 	}
-	source := time.Unix(int64(checked), 0).UTC()
+	source := encodableTime(time.Unix(int64(checked), 0).UTC())
+	if source.IsZero() {
+		return
+	}
 	ttl := b.cfg.detailExpiry()
 	securityKnown, _ := row.boolean("securityKnown")
 	if string(row["packages"]) == "null" || packages == nil {

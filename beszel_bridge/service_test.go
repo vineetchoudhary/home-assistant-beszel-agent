@@ -133,6 +133,66 @@ func TestPublicationFreshnessDiscoveryAndCleanup(t *testing.T) {
 	}
 }
 
+type countingPublisher struct {
+	recordingPublisher
+	limit int
+}
+
+func (p *countingPublisher) publish(topic string, payload any, retain bool) error {
+	if p.limit > 0 && len(p.messages) >= p.limit {
+		return errors.New("MQTT unavailable")
+	}
+	return p.recordingPublisher.publish(topic, payload, retain)
+}
+
+func TestDiscoveryCleanupWritesTheManifestOnlyWhenInterrupted(t *testing.T) {
+	dir := t.TempDir()
+	state, _ := loadState(dir)
+	_ = state.initialize(HubInfo{Key: "ssh-ed25519 stable"}, "homeassistant", "tcp://broker:1883")
+	definition := entityDefinition{Name: "Reading", Domain: "sensor", Expiry: 180}
+	for i := 0; i < 40; i++ {
+		metric := fmt.Sprintf("memory_%02d", i)
+		state.Topics[state.discoveryTopic("sensor", "sys000000000001", metric)] = ownedEntity{System: "sys000000000001", Metric: metric, Family: "memory", Definition: &definition}
+	}
+	if err := state.save(dir); err != nil {
+		t.Fatal(err)
+	}
+	saved := func() int {
+		t.Helper()
+		persisted, err := loadState(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(persisted.Topics)
+	}
+	// Each entity clears its discovery and availability. Stop inside the eleventh.
+	interrupted := &countingPublisher{limit: 21}
+	if err := state.clearEntities(context.Background(), interrupted, dir); err == nil {
+		t.Fatal("interrupted cleanup reported success")
+	}
+	if len(state.Topics) != 30 || saved() != 30 {
+		t.Fatal("interrupted cleanup did not record its progress", len(state.Topics), saved())
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	retry := &countingPublisher{}
+	if err := state.clearEntities(cancelled, retry, dir); err == nil || len(retry.messages) != 0 {
+		t.Fatal("cancelled cleanup continued publishing")
+	}
+	if err := state.clearEntities(context.Background(), retry, dir); err != nil {
+		t.Fatal(err)
+	}
+	// The caller deletes the manifest, so a completed pass leaves it untouched.
+	if len(state.Topics) != 0 || len(retry.messages) != 60 || saved() != 30 {
+		t.Fatal("retry did not clear only the remaining entities", len(state.Topics), len(retry.messages), saved())
+	}
+	for _, message := range retry.messages {
+		if message.value != "" || !message.retain {
+			t.Fatal("cleanup published something other than a retained removal", message)
+		}
+	}
+}
+
 func TestLivenessDoesNotDependOnHubReadiness(t *testing.T) {
 	h := &health{status: healthStatus{Alive: true, Error: "Hub unavailable"}}
 	response := httptest.NewRecorder()

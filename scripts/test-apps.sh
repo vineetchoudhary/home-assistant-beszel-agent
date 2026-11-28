@@ -533,12 +533,15 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(b)
     def do_GET(self):
         if self.path == "/addons/self/options/config":
-            options = {"hub": HUB, "bridge": BRIDGE}.get(os.environ.get("MODE"), AGENT)
+            # The Bridge has no schema, so Supervisor filters out every option.
+            options = {"hub": HUB, "bridge": {}}.get(os.environ.get("MODE"), AGENT)
             self._send({"result": "ok", "data": options})
         elif self.path == "/services/mqtt":
             self._send({"result": "ok", "data": {"host": "broker.invalid", "port": 1883, "username": "bridge", "password": "mock-mqtt-password", "ssl": False}})
         elif self.path == "/addons/self/info":
-            self._send({"result": "ok", "data": INFO})
+            # Options saved by the previous release stay in Supervisor's store.
+            stored = BRIDGE if os.environ.get("MODE") == "bridge" else {}
+            self._send({"result": "ok", "data": dict(INFO, options=stored)})
         else:
             self._send({"result": "ok", "data": {}})
     def log_message(self, *a):
@@ -608,14 +611,12 @@ PROCENV
                     fail "${app}: trusted auth header is not restricted to the loopback proxy"; ok=0
                 fi
             elif [ "${kind}" = "bridge" ]; then
+                docker exec "${cname}" jq -e 'length == 0' /data/options.json >/dev/null 2>&1 \
+                    || { fail "${app}: options.json should be empty, as Supervisor writes it without a schema"; ok=0; }
                 docker exec "${cname}" jq -e \
-                    '.hub_url == "http://hub.invalid:8090" and .mqtt_source == "supervisor"' \
-                    /data/options.json >/dev/null 2>&1 \
-                    || { fail "${app}: Bridge options were not read from the Supervisor"; ok=0; }
-                docker exec "${cname}" jq -e \
-                    '.version == 1 and .legacy_imported == true and .config.hub_url == "http://hub.invalid:8090" and .config.profile == "full"' \
+                    '.version == 1 and .legacy_imported == true and .config.hub_url == "http://hub.invalid:8090" and .config.hub_password == "mock-bridge-password" and .config.mqtt_source == "supervisor" and .config.profile == "full"' \
                     /data/bridge-settings.json >/dev/null 2>&1 \
-                    || { fail "${app}: legacy options were not imported into managed settings"; ok=0; }
+                    || { fail "${app}: options stored by Supervisor were not imported into managed settings"; ok=0; }
                 docker exec "${cname}" /usr/local/bin/bridge health >/dev/null 2>&1 \
                     || { fail "${app}: Bridge liveness failed while its Hub was unavailable"; ok=0; }
                 direct_status="$(docker exec "${cname}" curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8099/ 2>/dev/null)"

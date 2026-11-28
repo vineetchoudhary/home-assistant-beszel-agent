@@ -114,7 +114,20 @@ func (m *runtimeMonitor) record(system System, legacy map[string]string, source 
 	}
 	old := m.systems[system.ID]
 	entities := map[string]entityView{}
+	discovered := map[string]bool{}
+	for _, owned := range state.Topics {
+		if owned.System == system.ID {
+			discovered[owned.Metric] = true
+		}
+	}
 	for _, entity := range old.Entities {
+		// Forget a component once the Hub's complete inventory no longer lists
+		// it and its discovery is gone. Recreated containers and replaced disks
+		// would otherwise remain as permanent "Not reported" rows.
+		_, identity, _ := strings.Cut(entity.Component, ":")
+		if identity != "" && !discovered[entity.Key] && !b.components[entity.Component] && b.complete[entity.Family] {
+			continue
+		}
 		entities[entity.Key] = entity
 	}
 	for _, owned := range state.Topics {
@@ -167,7 +180,7 @@ func (m *runtimeMonitor) record(system System, legacy map[string]string, source 
 			}
 		} else if !b.cfg.enabled(v.Family) && v.Family != "diagnostics" {
 			v.Code, v.Reason = "profile_filtered", "This reading is not selected by this system's monitoring profile."
-		} else if !b.cfg.originalComponentAllowed(key) || !b.componentAllowed(v.Family, v.Component) {
+		} else if !b.cfg.originalComponentAllowed(key) || (!b.componentAllowed(v.Family, v.Component) && b.filterDecided(ownedEntity{Family: v.Family, Component: v.Component})) {
 			v.Code, v.Reason = "component_filtered", "This component is excluded by an include/exclude rule."
 		} else if _, primary, grouped := groupedPrimary(v.Family, v.Component); b.cfg.grouped(v.Family) && grouped && key != primary {
 			v.Code, v.Reason, v.Related = "grouped", "This reading is an attribute of the component's status entity.", primary

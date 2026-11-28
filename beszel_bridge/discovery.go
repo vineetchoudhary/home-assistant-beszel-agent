@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"sort"
 )
 
@@ -60,7 +62,9 @@ func (s *State) discovery(c Config, system System, key string) map[string]any {
 	return payload
 }
 
-func (s *State) removeEntity(p publisher, dir, topic string) error {
+// clearEntity removes retained discovery and availability, then forgets the
+// entity in memory. The caller persists the manifest.
+func (s *State) clearEntity(p publisher, topic string) error {
 	if !s.owns(topic) {
 		return fmt.Errorf("refusing to remove a discovery topic outside this Bridge namespace")
 	}
@@ -74,6 +78,34 @@ func (s *State) removeEntity(p publisher, dir, topic string) error {
 		}
 	}
 	delete(s.Topics, topic)
+	return nil
+}
+
+// clearEntities removes every owned entity before the caller deletes the
+// manifest. Rewriting the manifest for each removal made large cleanups outlast
+// the web request on flash storage, so only an interruption records progress.
+func (s *State) clearEntities(ctx context.Context, p publisher, dir string) error {
+	for topic := range s.Topics {
+		err := ctx.Err()
+		if err == nil {
+			err = s.clearEntity(p, topic)
+		}
+		if err != nil {
+			// A retry then continues with the entities that remain.
+			if saveErr := s.save(dir); saveErr != nil {
+				slog.Warn("Cannot record partial discovery cleanup", "reason", saveErr)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *State) removeEntity(p publisher, dir, topic string) error {
+	entity := s.Topics[topic]
+	if err := s.clearEntity(p, topic); err != nil {
+		return err
+	}
 	if err := s.save(dir); err != nil {
 		s.Topics[topic] = entity
 		return err

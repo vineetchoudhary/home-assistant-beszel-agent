@@ -25,6 +25,7 @@ type application struct {
 	cancel   context.CancelFunc
 	done     chan struct{}
 	refresh  chan struct{}
+	reload   chan Config
 	csrf     string
 	peer     string
 	access   *webAccess
@@ -123,11 +124,11 @@ func (a *application) startLocked() {
 		return
 	}
 	ctx, cancel := context.WithCancel(a.ctx)
-	a.cancel, a.done, a.refresh = cancel, make(chan struct{}), make(chan struct{}, 1)
-	done, refresh := a.done, a.refresh
+	a.cancel, a.done, a.refresh, a.reload = cancel, make(chan struct{}), make(chan struct{}, 1), make(chan Config, 1)
+	done, refresh, reload := a.done, a.refresh, a.reload
 	go func() {
 		defer close(done)
-		if err := runCollector(ctx, c, a.dir, a.health, a.monitor, refresh); err != nil && ctx.Err() == nil {
+		if err := runCollector(ctx, c, a.dir, a.health, a.monitor, refresh, reload); err != nil && ctx.Err() == nil {
 			a.health.update(func(h *healthStatus) { h.Error = err.Error() })
 			slog.Error("Bridge monitoring stopped", "reason", err)
 		}
@@ -138,8 +139,29 @@ func (a *application) stopLocked() {
 	if a.cancel != nil {
 		a.cancel()
 		<-a.done
-		a.cancel, a.done, a.refresh = nil, nil, nil
+		a.cancel, a.done, a.refresh, a.reload = nil, nil, nil, nil
 	}
+}
+
+func (a *application) collectingLocked() bool {
+	if a.done == nil {
+		return false
+	}
+	select {
+	case <-a.done:
+		return false
+	default:
+		return true
+	}
+}
+
+// reconnects reports whether new settings need another Hub client, MQTT
+// session or discovery identity. Everything else is read on each poll.
+func reconnects(old, next Config) bool {
+	return old.HubURL != next.HubURL || old.HubEmail != next.HubEmail || old.HubPassword != next.HubPassword || old.HubCAFile != next.HubCAFile ||
+		old.MQTTSource != next.MQTTSource || old.MQTTHost != next.MQTTHost || old.MQTTPort != next.MQTTPort || old.MQTTUsername != next.MQTTUsername ||
+		old.MQTTPassword != next.MQTTPassword || old.MQTTTLS != next.MQTTTLS || old.MQTTCAFile != next.MQTTCAFile ||
+		old.DiscoveryPrefix != next.DiscoveryPrefix || old.HAStatusTopic != next.HAStatusTopic
 }
 
 func (a *application) candidateLocked(request settingsRequest) Config {
@@ -169,6 +191,22 @@ func (a *application) apply(ctx context.Context, request settingsRequest) error 
 		return invalidSettings(err)
 	}
 	if reflect.DeepEqual(candidate, a.settings.Config) {
+		return nil
+	}
+	if previous := cloneConfig(a.settings.Config); a.collectingLocked() && previous.validate() == nil && !reconnects(previous, compiled) {
+		// Keep the Hub and MQTT sessions. A restart would mark every entity
+		// unavailable and republish all discovery for an unrelated change.
+		next := a.settings
+		next.Config, next.Revision, next.Notice = candidate, next.Revision+1, ""
+		if err := next.save(a.dir); err != nil {
+			return err
+		}
+		a.settings = next
+		select {
+		case <-a.reload: // Replace settings the collector has not picked up yet.
+		default:
+		}
+		a.reload <- compiled
 		return nil
 	}
 	a.stopLocked()
@@ -257,7 +295,7 @@ func (a *application) maintenance(ctx context.Context, revision uint64, action s
 	c := cloneConfig(a.settings.Config)
 	if action != "pause" {
 		if err := c.validate(); err != nil {
-			return err
+			return invalidSettings(err)
 		}
 	}
 	a.stopLocked()

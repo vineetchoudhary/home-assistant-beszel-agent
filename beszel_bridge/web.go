@@ -32,8 +32,11 @@ func (a *application) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.URL.Path == "/status" {
+			// The loopback exemption serves the `bridge status` command. A proxy
+			// in the same network namespace also arrives from loopback, so a
+			// forwarded request needs the usual authorization.
 			host, _, _ := net.SplitHostPort(r.RemoteAddr)
-			local := net.ParseIP(host).IsLoopback()
+			local := net.ParseIP(host).IsLoopback() && !forwardedRequest(r)
 			if !local && !a.statusAuthorized(r) {
 				writeError(w, &actionError{403, "request_rejected", "Open the Bridge web interface to view connection status."})
 				return
@@ -84,6 +87,15 @@ func (a *application) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.FileServer(http.FS(assets)).ServeHTTP(w, r)
 }
 
+func forwardedRequest(r *http.Request) bool {
+	for _, header := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip"} {
+		if r.Header.Get(header) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *application) statusAuthorized(r *http.Request) bool {
 	if a.access != nil {
 		return a.access.authenticated(r)
@@ -92,8 +104,15 @@ func (a *application) statusAuthorized(r *http.Request) bool {
 }
 
 func writeJSON(w http.ResponseWriter, value any) {
+	// Encode first. A value that cannot be encoded must not become an empty
+	// success, which the interface reads as an unreachable Bridge.
+	data, err := json.Marshal(value)
+	if err != nil {
+		writeError(w, errors.New("the Bridge could not prepare this response"))
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(value)
+	_, _ = w.Write(append(data, '\n'))
 }
 
 func writeError(w http.ResponseWriter, err error) {

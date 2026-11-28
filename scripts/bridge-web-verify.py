@@ -2,6 +2,8 @@
 import copy
 import json
 import secrets
+import subprocess
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -114,10 +116,18 @@ def verify(lab):
     lab.wait("full profile publishes SMART before filtering", lambda: lab.entity(lab.component_key("smart","smt000000000001","status")) is not None)
     stale_status = request("api/settings", {"revision":revision,"config":config}, "PUT", token)[0]
     check("stale browser writes cannot overwrite newer settings", stale_status == 409)
+    # A selection change needs no new MQTT session. Watch the retained Bridge
+    # and Hub availability on the real broker while it is applied.
+    watcher = subprocess.Popen(["docker","exec",lab.broker,"mosquitto_sub","-v","-W","8",
+                                "-t","beszel_bridge/+/availability","-t","beszel_bridge/+/hub/availability"],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    time.sleep(1)
     config["profile"] = "essentials"
     apply(config)
     smart_key = lab.component_key("smart","smt000000000001","status")
     lab.wait("Essentials removes excluded discovery through live apply", lambda: lab.entity(smart_key) is None)
+    availability = watcher.communicate(timeout=30)[0]
+    check("live settings keep the MQTT session and entity availability", availability.count("online") >= 2 and "offline" not in availability)
     def reason(key, code):
         return any(e["key"] == key and e["code"] == code for s in request("api/state")[1]["systems"] for e in s["entities"])
     lab.wait("web readings explain profile exclusion", lambda: reason(smart_key,"profile_filtered"))

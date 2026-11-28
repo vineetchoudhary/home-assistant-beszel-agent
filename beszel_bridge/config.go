@@ -98,7 +98,9 @@ func (c *Config) validate() error {
 		if err != nil || ha.Hostname() == "" || (ha.Scheme != "http" && ha.Scheme != "https") || ha.User != nil || ha.RawQuery != "" || ha.Fragment != "" || ha.RawPath != "" || strings.Contains(ha.Path, "..") || strings.Contains(ha.Path, "/api/hassio_ingress/") {
 			return invalidSetting("home_assistant_url", "Enter a direct HTTP or HTTPS Home Assistant URL, without embedded credentials, query, fragment or Ingress path.")
 		}
-		c.HomeAssistantURL = strings.TrimRight(c.HomeAssistantURL, "/")
+		// The WebSocket address is derived from this text, so keep the scheme in
+		// the lower case that the check above accepted.
+		c.HomeAssistantURL = ha.Scheme + strings.TrimRight(c.HomeAssistantURL, "/")[len(ha.Scheme):]
 	}
 	if (c.HomeAssistantURL == "") != (c.HomeAssistantToken == "") {
 		field := "home_assistant_token"

@@ -21,8 +21,19 @@ var recordedEntityID = regexp.MustCompile(`^[a-z0-9_]+\.[a-z0-9_]+$`)
 
 // MQTT's enabled_by_default only affects new registry entries. Enable existing
 // integration-disabled entries through Core, leaving user/device choices intact.
+const entityEnablePassesAfterChange = 3
+
+var entityEnableInterval = 10 * time.Minute
+
+// Each pass reads Home Assistant's whole entity registry. Check on the polls
+// that follow a discovery or settings change, while Home Assistant registers
+// the entities, and otherwise only occasionally.
 func (s *service) enableEntities(ctx context.Context) {
 	if !s.cfg.EnableAllEntities {
+		return
+	}
+	now := s.now()
+	if s.entityEnablePasses == 0 && !s.entityEnabledAt.IsZero() && !now.Before(s.entityEnabledAt) && now.Sub(s.entityEnabledAt) < entityEnableInterval {
 		return
 	}
 	count, err := manageConfiguredEntities(ctx, s.cfg, s.ownedEntityUniqueIDs(), true, 0)
@@ -32,6 +43,10 @@ func (s *service) enableEntities(ctx context.Context) {
 			s.entityEnableWarning = err.Error()
 		}
 		return
+	}
+	s.entityEnabledAt = now
+	if s.entityEnablePasses > 0 {
+		s.entityEnablePasses--
 	}
 	if count > 0 || s.entityEnableWarning != "" {
 		slog.Info("Home Assistant entity enabling completed", "enabled", count)

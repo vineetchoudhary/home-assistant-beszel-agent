@@ -3,8 +3,12 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 )
 
 const settingsVersion = 1
@@ -44,7 +48,21 @@ func loadSettings(dir, legacy string) (managedSettings, error) {
 		return settings, errors.New("cannot read legacy configuration for import")
 	}
 	var options map[string]json.RawMessage
-	if len(data) > 0 && (json.Unmarshal(data, &options) != nil || options == nil) {
+	unreadable := len(data) > 0 && (json.Unmarshal(data, &options) != nil || options == nil)
+	if !unreadable && len(options) == 0 {
+		// Without a schema, Supervisor writes an empty options.json and keeps the
+		// previous release's options in its own store. Import those instead.
+		stored, err := supervisorStoredOptions()
+		if err != nil {
+			// Saving defaults now would use up the only import.
+			return settings, err
+		}
+		if len(stored) > 0 {
+			data = stored
+			_ = json.Unmarshal(data, &options)
+		}
+	}
+	if unreadable {
 		// Keep the original file intact and make recovery possible in the UI.
 		settings.Notice = "The previous configuration could not be imported. It is preserved in options.json. Complete setup here."
 	} else if len(options) > 0 {
@@ -62,6 +80,67 @@ func loadSettings(dir, legacy string) (managedSettings, error) {
 		}
 	}
 	return settings, settings.save(dir)
+}
+
+var supervisorRetryDelay = 2 * time.Second
+
+// supervisorStoredOptions returns the options Supervisor still stores for this
+// app, or nothing outside Supervisor. The app's own info is the only place that
+// returns them unfiltered. A failed read is an error, never an empty result.
+func supervisorStoredOptions() ([]byte, error) {
+	token := os.Getenv("SUPERVISOR_TOKEN")
+	if token == "" {
+		return nil, nil
+	}
+	base := os.Getenv("BESZEL_BRIDGE_SUPERVISOR_URL")
+	if base == "" {
+		base = "http://supervisor"
+	}
+	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("Supervisor redirect refused") }}
+	failure := errors.New("cannot read this app's previous settings from Supervisor; restart the app to try again")
+	for attempt := 1; ; attempt++ {
+		options, err := requestStoredOptions(client, strings.TrimRight(base, "/")+"/addons/self/info", token)
+		if err == nil {
+			return options, nil
+		}
+		if attempt == 5 {
+			return nil, failure
+		}
+		time.Sleep(supervisorRetryDelay)
+	}
+}
+
+func requestStoredOptions(client *http.Client, address, token string) ([]byte, error) {
+	request, err := http.NewRequest(http.MethodGet, address, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	var result struct {
+		Result string `json:"result"`
+		Data   struct {
+			Options json.RawMessage `json:"options"`
+		} `json:"data"`
+	}
+	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&result) != nil || result.Result != "ok" {
+		return nil, errors.New("unexpected Supervisor response")
+	}
+	var options map[string]json.RawMessage
+	if len(result.Data.Options) == 0 || string(result.Data.Options) == "null" {
+		return nil, nil
+	}
+	if json.Unmarshal(result.Data.Options, &options) != nil {
+		return nil, errors.New("unexpected Supervisor options")
+	}
+	if len(options) == 0 {
+		return nil, nil
+	}
+	return result.Data.Options, nil
 }
 
 func (s managedSettings) save(dir string) error {

@@ -85,7 +85,7 @@ func (s *service) publishTelemetry(system System, b *telemetry) error {
 	groupedReady := map[string]bool{}
 	for _, topic := range topics {
 		entity := s.state.Topics[topic]
-		if !b.componentAllowed(entity.Family, entity.Component) {
+		if !b.componentAllowed(entity.Family, entity.Component) && b.filterDecided(entity) {
 			if err := s.removeEntity(topic); err != nil {
 				return err
 			}

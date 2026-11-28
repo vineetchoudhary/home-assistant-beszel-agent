@@ -52,6 +52,8 @@ type service struct {
 	warnings            map[string]string
 	collections         map[string]collectionResult
 	entityEnableWarning string
+	entityEnablePasses  int
+	entityEnabledAt     time.Time
 	historyPurgeWarning string
 	monitor             *runtimeMonitor
 }
@@ -121,6 +123,8 @@ func (s *service) configMessage(topic string, payload any, entity ownedEntity) e
 		return err
 	}
 	s.published[topic] = string(data)
+	// Home Assistant registers new or changed discovery asynchronously.
+	s.entityEnablePasses = entityEnablePassesAfterChange
 	if entity.System != "" {
 		// Discovery updates may reload the MQTT entity. Follow them with a full
 		// current snapshot even if the reading has not changed.
@@ -427,18 +431,40 @@ func (s *service) reconcile(present map[string]bool, now time.Time, complete boo
 	return nil
 }
 
-func runCollector(ctx context.Context, c Config, dir string, h *health, monitor *runtimeMonitor, refresh <-chan struct{}) error {
-	hub, err := newHub(c)
-	if err != nil {
-		return err
+// A broker that stays unreachable this long may have new Supervisor settings.
+var mqttResolveAfter = time.Minute
+
+func brokerSettingsChanged(a, b Config) bool {
+	return brokerAddress(a) != brokerAddress(b) || a.MQTTUsername != b.MQTTUsername || a.MQTTPassword != b.MQTTPassword
+}
+
+// runCollector polls the Hub and publishes to MQTT until ctx ends. Settings
+// that need no new Hub or MQTT connection arrive on reload and apply between
+// polls, so saving them never takes entities offline.
+func runCollector(ctx context.Context, c Config, dir string, h *health, monitor *runtimeMonitor, refresh <-chan struct{}, reload <-chan Config) error {
+	var hub *Hub
+	var state *State
+	backoff := 5 * time.Second
+	for {
+		// A CA file that is not mounted yet can be corrected while running.
+		// Returning here would leave a live app that never collects again.
+		var err error
+		if hub, err = newHub(c); err == nil {
+			state, err = loadState(dir)
+		}
+		if err == nil {
+			break
+		}
+		h.update(func(status *healthStatus) { status.Error = err.Error() })
+		slog.Warn("Bridge setup is waiting", "reason", err)
+		if !retryPause(ctx, backoff, refresh, reload, &c) {
+			return nil
+		}
+		backoff = min(5*time.Minute, backoff*2)
 	}
 	defer hub.client.CloseIdleConnections()
-	state, err := loadState(dir)
-	if err != nil {
-		return err
-	}
 	slog.Info("Starting Beszel Bridge", "version", version)
-	backoff := 5 * time.Second
+	backoff = 5 * time.Second
 	for ctx.Err() == nil {
 		info, attemptErr := hub.info(ctx)
 		h.update(func(status *healthStatus) { status.HubConnected = attemptErr == nil })
@@ -455,7 +481,7 @@ func runCollector(ctx context.Context, c Config, dir string, h *health, monitor 
 		if attemptErr != nil {
 			h.update(func(status *healthStatus) { status.Error = attemptErr.Error() })
 			slog.Warn("Bridge setup is waiting", "reason", attemptErr)
-			if !retryPause(ctx, backoff, refresh) {
+			if !retryPause(ctx, backoff, refresh, reload, &c) {
 				break
 			}
 			backoff = min(5*time.Minute, backoff*2)
@@ -466,7 +492,7 @@ func runCollector(ctx context.Context, c Config, dir string, h *health, monitor 
 		if attemptErr != nil {
 			h.update(func(status *healthStatus) { status.Error = attemptErr.Error() })
 			slog.Warn("Bridge setup is waiting", "reason", attemptErr)
-			if !retryPause(ctx, backoff, refresh) {
+			if !retryPause(ctx, backoff, refresh, reload, &c) {
 				break
 			}
 			backoff = min(5*time.Minute, backoff*2)
@@ -476,11 +502,21 @@ func runCollector(ctx context.Context, c Config, dir string, h *health, monitor 
 		pub := mqttPublisher{client: client}
 		s := &service{cfg: c, dir: dir, hub: hub, state: state, pub: pub, health: h, now: time.Now, published: map[string]string{}, monitor: monitor}
 		ticker := time.NewTicker(time.Duration(c.PollInterval) * time.Second)
+		var disconnected time.Time
 		loop := true
 		for loop {
 			select {
 			case <-ctx.Done():
 				loop = false
+			case next := <-reload:
+				if next.PollInterval != c.PollInterval {
+					ticker.Reset(time.Duration(next.PollInterval) * time.Second)
+				}
+				c, s.cfg = next, next
+				s.entityEnablePasses = entityEnablePassesAfterChange
+				if client.IsConnectionOpen() {
+					s.poll(ctx)
+				}
 			case <-refresh:
 				if client.IsConnectionOpen() {
 					s.resetPublicationCache()
@@ -492,17 +528,36 @@ func runCollector(ctx context.Context, c Config, dir string, h *health, monitor 
 				online := client.IsConnectionOpen()
 				h.update(func(status *healthStatus) { status.MQTTConnected = online })
 				if !online {
+					if disconnected.IsZero() {
+						disconnected = time.Now()
+					}
 					continue
 				}
+				disconnected = time.Time{}
 				s.resetPublicationCache()
 				_ = s.publishMessage(state.root()+"/hub/availability", "offline", true, 0, false)
 				_ = s.publishMessage(state.root()+"/availability", "online", true, 0, false)
 				s.poll(ctx)
 			case <-ticker.C:
 				if client.IsConnectionOpen() {
+					disconnected = time.Time{}
 					h.update(func(status *healthStatus) { status.MQTTConnected = true })
 					_ = s.publishMessage(state.root()+"/availability", "online", true, 0, false)
 					s.poll(ctx)
+					continue
+				}
+				if disconnected.IsZero() {
+					disconnected = time.Now()
+				}
+				if c.MQTTSource != "supervisor" || time.Since(disconnected) < mqttResolveAfter {
+					continue
+				}
+				// The client keeps retrying the settings it started with. A
+				// replaced broker app or rotated credentials need a new client.
+				disconnected = time.Now()
+				if latest, err := resolveMQTT(ctx, c); err == nil && brokerSettingsChanged(latest, mqttConfig) {
+					slog.Info("Supervisor MQTT settings changed; reconnecting")
+					loop = false
 				}
 			}
 		}
@@ -537,7 +592,10 @@ func (s *service) poll(ctx context.Context) {
 		}
 	}
 }
-func retryPause(ctx context.Context, duration time.Duration, refresh <-chan struct{}) bool {
+
+// retryPause waits before another setup attempt. A manual refresh or newly
+// saved settings end the wait early. The settings replace *c.
+func retryPause(ctx context.Context, duration time.Duration, refresh <-chan struct{}, reload <-chan Config, c *Config) bool {
 	timer := time.NewTimer(duration)
 	defer timer.Stop()
 	select {
@@ -546,6 +604,9 @@ func retryPause(ctx context.Context, duration time.Duration, refresh <-chan stru
 	case <-timer.C:
 		return true
 	case <-refresh:
+		return ctx.Err() == nil
+	case next := <-reload:
+		*c = next
 		return ctx.Err() == nil
 	}
 }
@@ -577,13 +638,8 @@ func cleanup(ctx context.Context, c Config, dir string) error {
 	if err = pub.publish(state.root()+"/availability", "offline", true); err != nil {
 		return err
 	}
-	for topic := range state.Topics {
-		if err = ctx.Err(); err != nil {
-			return err
-		}
-		if err = state.removeEntity(pub, dir, topic); err != nil {
-			return err
-		}
+	if err = state.clearEntities(ctx, pub, dir); err != nil {
+		return err
 	}
 	for _, topic := range []string{state.root() + "/availability", state.root() + "/hub/availability"} {
 		if err = pub.publish(topic, "", true); err != nil {

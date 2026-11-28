@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -66,6 +67,196 @@ func TestManagedSettingsImportAndPrivateStorage(t *testing.T) {
 	}
 }
 
+func TestUpgradeImportsOptionsThatSupervisorNoLongerWrites(t *testing.T) {
+	delay := supervisorRetryDelay
+	supervisorRetryDelay = time.Millisecond
+	t.Cleanup(func() { supervisorRetryDelay = delay })
+	previous := testConfig()
+	previous.Metrics = []string{"cpu_usage", "smart"}
+	var stored any = previous
+	failing, requests := false, 0
+	supervisor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.URL.Path != "/addons/self/info" || r.Header.Get("Authorization") != "Bearer private-supervisor-token" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if failing {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": "ok", "data": map[string]any{"options": stored, "watchdog": true}})
+	}))
+	defer supervisor.Close()
+	t.Setenv("SUPERVISOR_TOKEN", "private-supervisor-token")
+	t.Setenv("BESZEL_BRIDGE_SUPERVISOR_URL", supervisor.URL)
+	// With its schema disabled, Supervisor filters every stored option out of
+	// the file it writes at each start.
+	start := func() (string, managedSettings, error) {
+		dir := t.TempDir()
+		legacy := filepath.Join(dir, "options.json")
+		if err := os.WriteFile(legacy, []byte(`{}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := loadSettings(dir, legacy)
+		return dir, s, err
+	}
+	dir, s, err := start()
+	if err != nil || !s.LegacyImported || s.Config.HubURL != previous.HubURL || s.Config.HubPassword != previous.HubPassword || s.Config.Profile != "custom" || len(s.Config.Metrics) != 2 || !strings.Contains(s.Notice, "imported") {
+		t.Fatalf("previous options were not imported from Supervisor: %v %+v", err, s)
+	}
+	requests = 0
+	if again, err := loadSettings(dir, filepath.Join(dir, "options.json")); err != nil || again.Config.HubURL != previous.HubURL || requests != 0 {
+		t.Fatal("managed settings asked Supervisor for options again", err, requests)
+	}
+	// A failed read must not save defaults, which would use up the only import.
+	failing = true
+	dir, _, err = start()
+	if _, statErr := os.Stat(filepath.Join(dir, "bridge-settings.json")); err == nil || !os.IsNotExist(statErr) || requests != 5 {
+		t.Fatal("unreadable Supervisor options were treated as a new installation", err, statErr, requests)
+	}
+	failing = false
+	if s, err = loadSettings(dir, filepath.Join(dir, "options.json")); err != nil || !s.LegacyImported || s.Config.HubEmail != previous.HubEmail {
+		t.Fatal("import did not recover on the next start", err)
+	}
+	for _, empty := range []any{map[string]any{}, nil} {
+		stored = empty
+		if _, s, err = start(); err != nil || s.LegacyImported || s.Config.HubURL != "" || s.Config.Profile != "essentials" || s.Notice != "" {
+			t.Fatalf("new installation did not start with Essentials: %v %+v", err, s)
+		}
+	}
+	stored = []string{"unexpected"}
+	if _, _, err = start(); err == nil {
+		t.Fatal("malformed Supervisor options were treated as a new installation")
+	}
+	// Docker has no Supervisor to ask.
+	t.Setenv("SUPERVISOR_TOKEN", "")
+	requests = 0
+	if _, s, err = start(); err != nil || s.LegacyImported || requests != 0 {
+		t.Fatal("standalone start contacted Supervisor", err, requests)
+	}
+}
+
+func TestCollectorKeepsRetryingAfterAStartupError(t *testing.T) {
+	hub := httptest.NewTLSServer(http.NotFoundHandler())
+	defer hub.Close()
+	c := testConfig()
+	c.HubURL = hub.URL
+	c.HubCAFile = filepath.Join(t.TempDir(), "hub-ca.pem")
+	h := &health{status: healthStatus{Alive: true}}
+	ctx, cancel := context.WithCancel(context.Background())
+	refresh, done := make(chan struct{}, 1), make(chan error, 1)
+	go func() { done <- runCollector(ctx, c, t.TempDir(), h, &runtimeMonitor{}, refresh, nil) }()
+	reported := func(want func(string) bool) bool {
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			h.mu.Lock()
+			message := h.status.Error
+			h.mu.Unlock()
+			if want(message) {
+				return true
+			}
+		}
+		return false
+	}
+	if !reported(func(message string) bool { return message == "cannot read configured CA file" }) {
+		t.Fatal("missing CA file was not reported")
+	}
+	select {
+	case err := <-done:
+		t.Fatal("collector stopped for good while the app stayed alive", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	// Mounting the certificate and refreshing reaches the Hub without a restart.
+	certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: hub.Certificate().Raw})
+	if err := os.WriteFile(c.HubCAFile, certificate, 0600); err != nil {
+		t.Fatal(err)
+	}
+	refresh <- struct{}{}
+	if !reported(func(message string) bool { return strings.Contains(message, "HTTP 404") }) {
+		t.Fatal("collector did not retry with the corrected CA file")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("collector ignored cancellation while waiting to retry")
+	}
+}
+
+func TestStatusNeedsAuthorizationWhenProxiedFromLoopback(t *testing.T) {
+	a := newApplication(context.Background(), t.TempDir(), managedSettings{Version: 1, Revision: 1, Config: testConfig()})
+	status := func(peer, header string) int {
+		r := httptest.NewRequest("GET", "http://bridge/status", nil)
+		r.RemoteAddr = peer
+		if header != "" {
+			r.Header.Set(header, "203.0.113.7")
+		}
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r)
+		return w.Code
+	}
+	// The status command inside the container connects directly.
+	for _, peer := range []string{"127.0.0.1:5555", "[::1]:5555"} {
+		if status(peer, "") != 200 {
+			t.Fatal("local status command was rejected", peer)
+		}
+		for _, header := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP"} {
+			if status(peer, header) != 403 {
+				t.Fatal("proxied request used the local status exemption", peer, header)
+			}
+		}
+	}
+	if status("192.0.2.1:5555", "") != 403 || status("172.30.32.2:5555", "X-Forwarded-For") != 200 {
+		t.Fatal("status authorization changed for direct or Ingress requests")
+	}
+}
+
+func TestUnencodableHubTimestampsCannotBlankTheInterface(t *testing.T) {
+	record := rawObject{"far": json.RawMessage(`999999999999999999`), "now": json.RawMessage(`1794787200000`)}
+	if !recordTime(record, "far").IsZero() || recordTime(record, "now").Year() != 2026 {
+		t.Fatal("record time accepted an unencodable instant or rejected a valid one")
+	}
+	_, b, _ := expandedFixture(t)
+	b.packageMetrics(collectionResult{Complete: true, Rows: []rawObject{{"checkedAt": json.RawMessage(`999999999999999`), "packages": json.RawMessage(`[]`)}}})
+	b.monitorMetrics(collectionResult{Complete: true, Rows: []rawObject{{"id": json.RawMessage(`"net000000000009"`), "system": json.RawMessage(`"` + b.system.ID + `"`), "updated": json.RawMessage(`999999999999999999`), "certInfo": json.RawMessage(`{"expires":999999999999999999}`)}}}, nil, "")
+	a := newApplication(context.Background(), t.TempDir(), managedSettings{Version: 1, Revision: 1, Config: testConfig()})
+	a.monitor.record(b.system, map[string]string{}, b.now, nil, b, &State{Topics: map[string]ownedEntity{}}, nil)
+	response := webRequest(a, "GET", "/api/state", "", "172.30.32.2:1234", "")
+	var state struct {
+		Systems []systemView `json:"systems"`
+	}
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &state) != nil || len(state.Systems) != 1 {
+		t.Fatal("reading status was not returned", response.Code, response.Body.Len())
+	}
+	for key, r := range b.readings {
+		if _, err := json.Marshal(r.Source); err != nil || strings.Contains(r.Value, "+") {
+			t.Fatal("unencodable instant reached a reading", key, r.Value)
+		}
+	}
+	// A response that still cannot be encoded is an error, not an empty success.
+	w := httptest.NewRecorder()
+	writeJSON(w, map[string]any{"at": time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)})
+	if w.Code != 500 || !strings.Contains(w.Body.String(), `"operation_failed"`) {
+		t.Fatal("unencodable response was sent as a success", w.Code, w.Body.String())
+	}
+}
+
+func TestHomeAssistantURLSchemeIsNormalizedForItsWebSocket(t *testing.T) {
+	for address, want := range map[string]string{"HTTP://ha.example:8123/": "ws://ha.example:8123/api/websocket", "Https://ha.example/base": "wss://ha.example/base/api/websocket", "http://ha.example:8123": "ws://ha.example:8123/api/websocket"} {
+		c := testConfig()
+		c.HomeAssistantURL, c.HomeAssistantToken = address, "private-token"
+		if err := c.validate(); err != nil {
+			t.Fatal(address, err)
+		}
+		if got, token := homeAssistantAPI(c); got != want || token != "private-token" {
+			t.Fatalf("%s: got %q, want %q", address, got, want)
+		}
+	}
+}
+
 func TestWebSetupAccessAndSecretRedaction(t *testing.T) {
 	dir := t.TempDir()
 	s, err := loadSettings(dir, filepath.Join(dir, "options.json"))
@@ -109,6 +300,10 @@ func TestWebSetupAccessAndSecretRedaction(t *testing.T) {
 	}
 	if w := webRequest(a, "PUT", "/api/settings", `{"unknown":true}`, "172.30.32.2:1234", a.csrf); w.Code != 400 {
 		t.Fatal("unknown settings accepted")
+	}
+	// Resuming before setup explains the missing setting instead of a server error.
+	if w := webRequest(a, "POST", "/api/maintenance", `{"revision":1,"action":"resume"}`, "172.30.32.2:1234", a.csrf); w.Code != 400 || !strings.Contains(w.Body.String(), `"invalid_settings"`) || !strings.Contains(w.Body.String(), `"hub_url"`) {
+		t.Fatal("incomplete setup was not reported as a settings problem", w.Code, w.Body.String())
 	}
 	if w := webRequest(a, "GET", "/health", "", "127.0.0.1:1234", ""); w.Code != 200 {
 		t.Fatal("setup liveness unavailable")
@@ -265,7 +460,7 @@ func TestExactComponentExclusionPreservesInheritedFilters(t *testing.T) {
 		t.Fatal(err)
 	}
 	component := func(id, name string) componentDescription {
-		return componentDescriptionFor("containers", "containers:"+id, name, nil)
+		return componentDescriptionFor("containers", "containers:"+id, "Container "+name+" CPU", map[string]any{"name": name})
 	}
 	selected := c.forSystem(id)
 	if selected.componentSelected(component("app[1]", "App")) || selected.componentSelected(component("other", "backup-weekly")) {
@@ -280,6 +475,115 @@ func TestExactComponentExclusionPreservesInheritedFilters(t *testing.T) {
 	}
 }
 
+func TestNameFiltersMatchSourceNamesNotEntityLabels(t *testing.T) {
+	selected := func(family string, exclude ...string) map[string]bool {
+		t.Helper()
+		data, b, sample := expandedFixture(t)
+		b.cfg.ComponentFilters = map[string]componentFilter{family: {Exclude: exclude}}
+		b.systemMetrics(sample)
+		b.smartMetrics(expandedRecords(data, "smart_devices"))
+		b.containerMetrics(expandedRecords(data, "containers"), expandedRecords(data, "container_stats"))
+		s, _ := telemetryService(t, b)
+		if err := s.publishTelemetry(b.system, b); err != nil {
+			t.Fatal(err)
+		}
+		result := map[string]bool{}
+		for _, description := range b.descriptions {
+			if description.Family == family && description.Identity != "" {
+				result[description.Name] = b.cfg.componentSelected(description)
+			}
+		}
+		return result
+	}
+	// Labels such as "Temperature ambient temperature" or "Container web CPU"
+	// contain these words. The source names and identities do not.
+	for family, pattern := range map[string]string{"network": "N*", "temperatures": "*temp*", "containers": "C*", "smart": "S*"} {
+		components := selected(family, pattern)
+		if len(components) == 0 {
+			t.Fatal("fixture has no components for", family)
+		}
+		for name, kept := range components {
+			if !kept {
+				t.Fatalf("%s pattern %q matched the entity label of %q", family, pattern, name)
+			}
+		}
+	}
+	for family, test := range map[string]struct{ pattern, dropped, kept string }{
+		"temperatures": {"cpu_*", "cpu_package", "ambient"},
+		"smart":        {"/dev/sd*", "/dev/sda", "/dev/nvme0"},
+		"containers":   {"w?b", "web", ""},
+		"network":      {"eth*", "eth0", ""},
+	} {
+		components := selected(family, test.pattern)
+		if components[test.dropped] || (test.kept != "" && !components[test.kept]) {
+			t.Fatalf("%s pattern %q no longer matches source names: %v", family, test.pattern, components)
+		}
+	}
+}
+
+func TestNameFilterKeepsDiscoveryWhileSourceNamesAreUnavailable(t *testing.T) {
+	data, b, _ := expandedFixture(t)
+	records := expandedRecords(data, "network_monitors")
+	probes := map[string]collectionResult{"probe:net000000000001": expandedRecords(data, "network_monitor_stats")}
+	b.cfg.ComponentFilters = map[string]componentFilter{"network_monitors": {Include: []string{"https://example.test"}}}
+	b.monitorMetrics(records, probes, "")
+	s, p := telemetryService(t, b)
+	publish := func(next *telemetry) (owned []ownedEntity) {
+		t.Helper()
+		s.cfg = next.cfg
+		p.messages = nil
+		if err := s.publishTelemetry(next.system, next); err != nil {
+			t.Fatal(err)
+		}
+		for _, entity := range s.state.Topics {
+			if entity.Family == "network_monitors" {
+				owned = append(owned, entity)
+			}
+		}
+		return owned
+	}
+	discovered := publish(b)
+	if len(discovered) == 0 {
+		t.Fatal("fixture did not publish the included monitor")
+	}
+	// The pattern matches the monitor's target, which a failed request cannot supply.
+	failed := newTelemetry(b.cfg, b.system, b.now.Add(30*time.Second))
+	failed.monitorMetrics(collectionResult{Err: &apiError{Status: 503, Operation: "/api/collections/network_monitors/records"}}, nil, "")
+	if remaining := publish(failed); len(remaining) != len(discovered) {
+		t.Fatalf("one failed request removed %d of %d included entities", len(discovered)-len(remaining), len(discovered))
+	}
+	for _, entity := range discovered {
+		root := s.state.hostRoot(b.system.ID) + "/" + entity.Metric
+		if p.last(s.state.discoveryTopic(entity.Definition.Domain, b.system.ID, entity.Metric)) != "" || p.last(root+"/availability") != "offline" {
+			t.Fatal("unavailable source was not kept discovered and offline", entity.Metric)
+		}
+	}
+	recovered := newTelemetry(b.cfg, b.system, b.now.Add(60*time.Second))
+	recovered.monitorMetrics(records, probes, "")
+	if remaining := publish(recovered); len(remaining) != len(discovered) || p.last(s.state.hostRoot(b.system.ID)+"/"+discovered[0].Metric+"/availability") != "online" {
+		t.Fatal("included monitor did not recover")
+	}
+	// An exact exclusion needs no source names, so it applies during the outage too.
+	excluded := b.cfg
+	excluded.SystemRules = map[string]systemRule{b.system.ID: {ExcludedComponents: []string{discovered[0].Component}}}
+	outage := newTelemetry(excluded.forSystem(b.system.ID), b.system, b.now.Add(90*time.Second))
+	outage.monitorMetrics(collectionResult{Err: &apiError{Status: 503, Operation: "/api/collections/network_monitors/records"}}, nil, "")
+	if remaining := publish(outage); len(remaining) != 0 {
+		t.Fatal("exact exclusion waited for source names", len(remaining))
+	}
+	// With its names present, a monitor that no longer matches is removed at once.
+	if len(publish(recovered)) != len(discovered) {
+		t.Fatal("included monitor was not rediscovered")
+	}
+	narrowed := b.cfg
+	narrowed.ComponentFilters = map[string]componentFilter{"network_monitors": {Include: []string{"https://other.test"}}}
+	observed := newTelemetry(narrowed, b.system, b.now.Add(120*time.Second))
+	observed.monitorMetrics(records, probes, "")
+	if remaining := publish(observed); len(remaining) != 0 {
+		t.Fatal("observed monitor outside the include filter kept its discovery", len(remaining))
+	}
+}
+
 func TestComponentSourceNameWinsOverDerivedPropertyLabels(t *testing.T) {
 	data, b, sample := expandedFixture(t)
 	b.systemMetrics(sample)
@@ -291,6 +595,62 @@ func TestComponentSourceNameWinsOverDerivedPropertyLabels(t *testing.T) {
 		if pool.Name != "Storage" {
 			t.Fatal("property label replaced the pool's source display name", pool.Name)
 		}
+	}
+}
+
+func TestReadingStatusForgetsComponentsAfterTheirDiscoveryIsRemoved(t *testing.T) {
+	now := time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC)
+	system := System{ID: "sys000000000001", Name: "Server", Status: "up"}
+	inventory := func(complete bool, ids ...string) *telemetry {
+		b := newTelemetry(testConfig(), system, now)
+		b.scope("containers", complete)
+		for _, id := range ids {
+			b.text("containers", id, "status", "Container "+id+" status", "running", now, 180, false, false, nil)
+		}
+		return b
+	}
+	s, _ := telemetryService(t, inventory(true))
+	m := &runtimeMonitor{}
+	shown := func(b *telemetry) map[string]string {
+		t.Helper()
+		if err := s.publishTelemetry(system, b); err != nil {
+			t.Fatal(err)
+		}
+		m.record(system, map[string]string{}, now, nil, b, s.state, nil)
+		codes := map[string]string{}
+		for _, entity := range m.snapshot(healthStatus{HubConnected: true, MQTTConnected: true}, true, false)[0].Entities {
+			if entity.Family == "containers" {
+				codes[entity.Key] = entity.Code
+			}
+		}
+		return codes
+	}
+	old, replacement := metricKey("containers", "old000000001", "status"), metricKey("containers", "new000000001", "status")
+	if codes := shown(inventory(true, "old000000001")); codes[old] != "available" {
+		t.Fatal("container reading missing", codes)
+	}
+	// The grace period keeps its discovery, so the explanation stays visible.
+	if codes := shown(inventory(true, "new000000001")); codes[old] != "not_reported" || codes[replacement] != "available" {
+		t.Fatal("recreated container lost its explanation during the removal grace", codes)
+	}
+	now = now.Add(6 * time.Minute)
+	if codes := shown(inventory(false, "new000000001")); codes[old] != "not_reported" {
+		t.Fatal("an incomplete inventory forgot a component", codes)
+	}
+	// An incomplete inventory restarts the grace period.
+	if codes := shown(inventory(true, "new000000001")); codes[old] != "not_reported" {
+		t.Fatal("component forgotten before its discovery was removed", codes)
+	}
+	now = now.Add(6 * time.Minute)
+	// This complete poll removes the discovery. The view follows it.
+	if codes := shown(inventory(true, "new000000001")); len(codes) != 1 || codes[replacement] != "available" {
+		t.Fatal("removed container remained in reading status", codes)
+	}
+	// A family that is no longer selected keeps explaining its last readings.
+	s.cfg.Profile, s.cfg.Metrics = "custom", []string{"cpu_usage"}
+	b := newTelemetry(s.cfg, system, now)
+	if codes := shown(b); codes[replacement] != "profile_filtered" {
+		t.Fatal("profile-filtered reading lost its explanation", codes)
 	}
 }
 
@@ -454,12 +814,12 @@ func TestColdStartGroupedAndMissingReadingsHaveExplanations(t *testing.T) {
 func TestRefreshWakesRetryAndRespectsPause(t *testing.T) {
 	refresh := make(chan struct{}, 1)
 	refresh <- struct{}{}
-	if !retryPause(context.Background(), time.Hour, refresh) {
+	if !retryPause(context.Background(), time.Hour, refresh, nil, nil) {
 		t.Fatal("manual refresh did not wake retry")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if retryPause(ctx, time.Hour, nil) {
+	if retryPause(ctx, time.Hour, nil, nil, nil) {
 		t.Fatal("retry ignored cancellation")
 	}
 	a := newApplication(ctx, t.TempDir(), managedSettings{Version: 1, Revision: 1, Config: testConfig(), Paused: true})
@@ -528,7 +888,7 @@ func TestStoppingCollectorClosesItsHubConnections(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- runCollector(ctx, c, t.TempDir(), h, &runtimeMonitor{}, nil) }()
+	go func() { done <- runCollector(ctx, c, t.TempDir(), h, &runtimeMonitor{}, nil, nil) }()
 	deadline := time.After(3 * time.Second)
 	for {
 		h.mu.Lock()

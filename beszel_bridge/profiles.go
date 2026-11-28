@@ -208,7 +208,10 @@ type componentDescription struct {
 func componentDescriptionFor(family, component, name string, attrs map[string]any) componentDescription {
 	_, identity, _ := strings.Cut(component, ":")
 	family = groupFamily(family)
-	result := componentDescription{ID: family + ":" + identity, Family: family, Identity: identity, Name: identity, Aliases: []string{identity, name}}
+	// Filters match the source identity and names. The entity label is only
+	// used below to recover a source name, since its own words ("Temperature",
+	// "Container") would otherwise match patterns such as *temp* or C*.
+	result := componentDescription{ID: family + ":" + identity, Family: family, Identity: identity, Name: identity, Aliases: []string{identity}}
 	for _, field := range []string{"display_name", "name", "service", "device", "interface", "source_name", "filesystem", "target"} {
 		var value string
 		switch raw := attrs[field].(type) {
@@ -319,6 +322,14 @@ func (b *telemetry) componentAllowed(family, component string) bool {
 		}
 	}
 	return b.cfg.componentSelected(description)
+}
+
+// Name filters match source names that only the current Hub response supplies.
+// After a failed or partial fetch, keep the entity unavailable and leave its
+// removal to the missing-component grace. Exact exclusions need no names.
+func (b *telemetry) filterDecided(entity ownedEntity) bool {
+	_, identity, _ := strings.Cut(entity.Component, ":")
+	return b.components[entity.Component] || slices.Contains(b.cfg.excludedComponents, groupFamily(entity.Family)+":"+identity)
 }
 
 func familyName(family string) string {
