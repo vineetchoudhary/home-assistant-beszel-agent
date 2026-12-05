@@ -596,11 +596,16 @@ class Lab:
         # after that point update its managed file while the Bridge is stopped.
         managed = self.bridge_dir / "bridge-settings.json"
         if managed.exists():
-            settings = json.loads(managed.read_text())
-            settings["config"].update(self.options)
-            settings["revision"] += 1
-            managed.write_text(json.dumps(settings))
-            managed.chmod(0o600)
+            # The Bridge writes this private file as root. Update it as that
+            # user in a container, not as the unprivileged Linux CI account.
+            # Options travel on standard input, never in the command line.
+            self.docker("run", "--rm", "-i", "--entrypoint", "python", "-v", f"{self.bridge_dir}:/data", HA_IMAGE, "-c",
+                        "import json,sys\n"
+                        "path='/data/bridge-settings.json'\n"
+                        "settings=json.load(open(path))\n"
+                        "settings['config'].update(json.load(sys.stdin))\n"
+                        "settings['revision']+=1\n"
+                        "json.dump(settings,open(path,'w'))\n", input=json.dumps(self.options))
 
     def prepare(self):
         self.docker("network", "create", self.tag)
