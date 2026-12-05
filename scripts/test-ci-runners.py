@@ -24,6 +24,12 @@ BRIDGE_SPEC = importlib.util.spec_from_file_location(
 BRIDGE_E2E = importlib.util.module_from_spec(BRIDGE_SPEC)
 BRIDGE_SPEC.loader.exec_module(BRIDGE_E2E)
 
+STANDALONE_SPEC = importlib.util.spec_from_file_location(
+    "bridge_standalone", Path(__file__).with_name("test-bridge-standalone.py")
+)
+STANDALONE = importlib.util.module_from_spec(STANDALONE_SPEC)
+STANDALONE_SPEC.loader.exec_module(STANDALONE)
+
 
 class ExitingAgent:
     """The final diagnostic appears when the container finishes exiting."""
@@ -137,6 +143,35 @@ class BridgeTemperatureTests(unittest.TestCase):
         key = self.lab.component_key("temperatures", "cpu_package", "temperature")
         with self.assertRaisesRegex(AssertionError, "without a source sensor"):
             self.lab.assert_no_temperature_sensors(self.snapshot("cpu_usage", key))
+
+
+class BridgeBuildVersionTests(unittest.TestCase):
+    def test_hub_and_bridge_builds_use_their_own_app_versions(self):
+        for module, lab_class in ((BRIDGE_E2E, BRIDGE_E2E.Lab),
+                                  (STANDALONE, STANDALONE.StandaloneLab)):
+            with self.subTest(lab=lab_class.__name__), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                for app, version in (("beszel_bridge", "0.21.2.1"), ("beszel_hub", "0.21.2")):
+                    source = root / app
+                    source.mkdir()
+                    (source / "config.yaml").write_text('version: "' + version + '"\n')
+                (root / "beszel_hub/beszel_version").write_text("0.21.2\n")
+                args = SimpleNamespace(keep=False, hub_version="0.21.3",
+                                       image="test/bridge", hub_image="test/hub")
+                lab = lab_class(args)
+                self.addCleanup(shutil.rmtree, lab.directory, ignore_errors=True)
+                builds = []
+
+                def build(command, **kwargs):
+                    builds.append(command)
+                    return subprocess.CompletedProcess(command, 0, stdout="")
+
+                with patch.object(module, "ROOT", root), patch.object(module.subprocess, "run", side_effect=build):
+                    lab.build()
+                self.assertEqual(len(builds), 2)
+                for command, version in zip(builds, ("0.21.2.1", "0.21.2")):
+                    self.assertIn("BUILD_VERSION=" + version, command)
+                self.assertEqual((lab.directory / "hub-source/beszel_version").read_text(), "0.21.3\n")
 
 
 if __name__ == "__main__":

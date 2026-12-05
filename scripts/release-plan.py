@@ -12,10 +12,26 @@ IMAGE_TYPES = FULL_SCOPES | {"stable", "smart", "intel", "amd", "nvidia", "hub",
 
 
 def version_key(version):
-    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2,3}", version):
-        raise ValueError("Expected a numeric app version such as 0.21.2 or 0.21.2.1")
+    # Leading zeros would publish a second spelling of the same version.
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2,3}", version):
+        raise ValueError("Expected a numeric app version such as 0.21.2 or 0.21.2.1, without leading zeros")
     parts = tuple(map(int, version.split(".")))
     return parts + (0,) * (4 - len(parts))
+
+
+def check_tagged_tree(tag_version, current_app, current_bridge):
+    """A tag run never pushes commits, so the tagged commit must already declare the release."""
+    fix = (f"Run ./scripts/bump-version.sh {tag_version}, commit and push it, "
+           "then re-create the tag on that commit.")
+    if version_key(current_app) > version_key(tag_version):
+        raise ValueError(f"Tag v{tag_version} is older than the Agent/Hub version {current_app} in the tagged "
+                         f"commit. Tag the commit that has {tag_version}, or tag this one v{current_app}.")
+    if current_app != tag_version:
+        raise ValueError(f"Tag v{tag_version} needs the Agent/Hub apps at {tag_version} in the tagged commit, "
+                         f"but they are at {current_app}. {fix}")
+    if version_key(current_bridge) < version_key(tag_version):
+        raise ValueError(f"Tag v{tag_version} needs Bridge at {tag_version} or newer in the tagged commit, "
+                         f"but it is at {current_bridge}. {fix}")
 
 
 def plan_release(*, event, ref, current_app, current_bridge, current_beszel,
@@ -38,17 +54,21 @@ def plan_release(*, event, ref, current_app, current_bridge, current_beszel,
 
     version_key(current_app)
     version_key(current_bridge)
+    # The pin is also interpolated into later workflow steps.
+    version_key(current_beszel)
     app_version, beszel_version = current_app, current_beszel
     if trigger == "tag":
         app_version = ref.removeprefix("refs/tags/v")
+        check_tagged_tree(app_version, current_app, current_bridge)
     elif trigger == "manual" and image_type not in FULL_SCOPES:
         if image_type == "bridge":
             app_version = bridge_version or current_bridge
             if app_version != current_bridge and version_key(app_version) <= version_key(current_bridge):
                 raise ValueError("A new Bridge release must have a newer version than the current Bridge")
     else:
-        version_key(latest_beszel)
-        if latest_beszel != current_beszel:
+        # Upstream's latest release can point at an older backport. Never let
+        # an unattended run publish, tag and commit a downgrade.
+        if version_key(latest_beszel) > version_key(current_beszel):
             app_version = beszel_version = latest_beszel
     version_key(app_version)
 
@@ -59,15 +79,21 @@ def plan_release(*, event, ref, current_app, current_bridge, current_beszel,
     elif image_type == "bridge":
         bridge_app_version = app_version
 
+    shared_update = app_version != current_app or beszel_version != current_beszel
     run_steps = (trigger == "tag" or force
                  or (trigger == "manual" and image_type not in FULL_SCOPES)
-                 or app_version != current_app)
+                 or shared_update)
     release_tag = ""
     if run_steps and trigger != "tag":
-        if image_type in FULL_SCOPES and not force:
+        if image_type in FULL_SCOPES and shared_update:
             release_tag = "v" + app_version
-        elif image_type == "bridge" and app_version != current_bridge:
+        elif image_type == "bridge" and bridge_version:
+            # An explicit version also releases a bump already committed in Git.
+            # Omitting it is the unambiguous way to request only a rebuild.
             release_tag = "bridge-v" + app_version
+    # RELEASE_TAG is a tag this run must create. A pushed tag already exists
+    # and only needs its GitHub release.
+    publish_release_tag = "v" + app_version if trigger == "tag" else release_tag
 
     return {
         "type": trigger,
@@ -78,6 +104,7 @@ def plan_release(*, event, ref, current_app, current_bridge, current_beszel,
         "run_steps": str(run_steps).lower(),
         "verify_bridge": str(run_steps and image_type in {"all", "bridge"}).lower(),
         "RELEASE_TAG": release_tag,
+        "PUBLISH_RELEASE_TAG": publish_release_tag,
         "RELEASE_NAME": ("Beszel Bridge v" if image_type == "bridge" else "Release v") + app_version,
     }
 

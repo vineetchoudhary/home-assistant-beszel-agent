@@ -144,12 +144,11 @@ class Lab:
         self.ha_url = ""
 
     def build(self):
-        import re
-        app_version = re.search(r'^version: "([^"]+)"', (ROOT / "beszel_bridge/config.yaml").read_text(), re.M).group(1)
         hub_source = self.directory / "hub-source"
         shutil.copytree(ROOT / "beszel_hub", hub_source)
         (hub_source / "beszel_version").write_text(self.args.hub_version + "\n")
         for name, image, source in [("bridge", self.args.image, ROOT / "beszel_bridge"), ("hub", self.args.hub_image, hub_source)]:
+            app_version = re.search(r'^version: "([^"]+)"', (source / "config.yaml").read_text(), re.M).group(1)
             log = self.directory / (name + "-build.log")
             with log.open("w") as output:
                 result = subprocess.run(["docker", "build", "--progress=plain", "--build-arg", "BUILD_FROM=ghcr.io/home-assistant/base:latest", "--build-arg", "BUILD_VERSION=" + app_version, "-t", image, str(source)], stdout=output, stderr=subprocess.STDOUT)

@@ -5,7 +5,7 @@ Use the [Build and Publish workflow](../.github/workflows/publish.yml) to publis
 | Trigger | Behavior |
 | --- | --- |
 | Scheduled, every 8 hours | Check upstream, update versions and pins, publish images and create a release. Skip when current. |
-| Tag `vX.Y.Z` or `vX.Y.Z.W` | Build all apps using the tag's version and existing Beszel pins. |
+| Tag `vX.Y.Z` or `vX.Y.Z.W` | Build all apps at the tag's version with existing Beszel pins, then create the GitHub release if the tag has none. The tagged commit must already contain that version, or the run fails before building. |
 | Manual run | Choose `all`, `all-except-bridge`, or one app. Set `bridge_version` with `bridge` to publish an independent Bridge update. |
 
 ## Manual build choices
@@ -26,7 +26,9 @@ These choices and version overrides are available only on **Run workflow**. Sele
 
 To release an upstream update while leaving Bridge untouched, select `all-except-bridge`. The workflow updates, tests and publishes the six Agent/Hub apps, then creates the normal `v<version>` tag and release. It skips Bridge checks and preserves its files. If upstream is current, `force_rebuild` rebuilds those six images without a new release.
 
-To publish only Bridge, select `bridge` with a newer `bridge_version`, such as `0.21.2.1`. The workflow tests the pinned Hub, updates only Bridge and publishes both images plus a `bridge-v<version>` release. It preserves Agent/Hub versions, does not replace **Latest** and does not trigger a full build. Leave the version blank for a rebuild without a release. Versions require three or four numeric components. Older versions are rejected. A newer explicit version creates a release even with `force_rebuild`.
+To publish only Bridge, select `bridge` and set `bridge_version`, such as `0.21.2.1`. It can match the version already prepared in Git or be newer. The workflow tests the pinned Hub, updates only Bridge and publishes both images plus a `bridge-v<version>` release. Agent/Hub versions and **Latest** stay unchanged. Leave the version blank for a rebuild without a release. Older versions and existing release tags are rejected before publication.
+
+Release runs share a concurrency group across branches and scopes, and queued runs wait their turn in order. They check out the selected branch when starting, prepare versions before compatibility checks, and build each image with its own app version. `force_rebuild` does not suppress a release when upstream changes.
 
 Other single-app choices rebuild the selected app at the current shared Agent/Hub version and create no GitHub release. `bridge_version` is accepted only with `image_type=bridge`.
 
@@ -35,6 +37,8 @@ When adding an app, update the workflow's app table and choices and the release 
 ## Versions and architectures
 
 The six Agent/Hub apps share the version in `beszel_agent/config.yaml` and pin upstream binaries in `beszel_version`. Automatic releases update both. Tag releases keep existing binary pins. Bridge can use an independent app version. Each image must match its app's version, and full builds preserve a newer Bridge version.
+
+For a shared app release, use `./scripts/bump-version.sh 0.21.2.1 --no-changelog`, update each changelog, commit and push to the default branch, then push the `v0.21.2.1` tag on that commit to build all apps with their existing upstream pins. Tag runs push no commits: the run fails unless the tagged commit has the Agent/Hub apps at the tag's version and Bridge at that version or newer, and Home Assistant offers the update only from the default branch. The default `all` scope preserves a newer Bridge version; add `--scope bridge` for Bridge-only preparation. Add `--beszel` only for an upstream update; app versions allow three or four components, upstream pins exactly three. The workflow's `all-except-bridge` option does not publish such a pre-bumped version: with upstream unchanged it skips, or with `force_rebuild` rebuilds the six images without a tag or release.
 
 The Bridge has no bundled Beszel binary. Its [compatibility policy](../beszel_bridge/compatibility.json) records tested Hub versions. New versions are accepted automatically, and the workflow tests the candidate Hub before publishing.
 

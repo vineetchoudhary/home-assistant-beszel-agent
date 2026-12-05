@@ -36,9 +36,20 @@ on:
     tags:
       - 'v*'
 
+# Both release scopes write the branch and image tags. Run them one at a time.
+# `queue: max` keeps every waiting run (up to 100, first in, first out); the
+# default keeps only the newest and cancels a tag build queued behind another run.
+concurrency:
+  group: beszel-publish
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    # Runs take 11-21 minutes; Bridge checks and emulated arm64 builds can take
+    # longer. A hung run must not hold the queue for the six-hour default.
+    timeout-minutes: 120
     permissions:
       contents: write
       packages: write
@@ -46,6 +57,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
+          ref: ${{ github.ref }}
           fetch-depth: 2
 
       - name: Get latest release version
@@ -89,14 +101,16 @@ jobs:
             --force-rebuild "$FORCE_REBUILD" --latest-beszel "$LATEST_BESZEL_VERSION" \
             --output "$GITHUB_OUTPUT"
 
-      - name: Verify Bridge compatibility before releasing
-        if: steps.plan.outputs.verify_bridge == 'true'
+      - name: Check release tag is available
+        if: steps.plan.outputs.RELEASE_TAG != ''
+        env:
+          RELEASE_TAG: ${{ steps.plan.outputs.RELEASE_TAG }}
         run: |
-          python3 -B scripts/test-ci-runners.py
-          chmod +x scripts/test-bridge.sh
-          ./scripts/test-bridge.sh --hub-version "${{ steps.plan.outputs.BESZEL_VERSION }}"
-          python3 scripts/test-bridge-e2e.py --build --web-interface --hub-version "${{ steps.plan.outputs.BESZEL_VERSION }}"
-          python3 scripts/test-bridge-standalone.py --build --hub-version "${{ steps.plan.outputs.BESZEL_VERSION }}"
+          existing_tag="$(git ls-remote --tags origin "refs/tags/${RELEASE_TAG}")"
+          if [ -n "${existing_tag}" ]; then
+            echo "::error::Release tag ${RELEASE_TAG} already exists. Leave bridge_version blank to rebuild an existing Bridge release."
+            exit 1
+          fi
 
       - name: Login to GitHub Container Registry
         if: steps.plan.outputs.run_steps == 'true'
@@ -257,6 +271,15 @@ jobs:
             fi
             echo "Prepared ${dir} version ${version}"
           done <<< "$(/tmp/select-apps.sh "${IMAGE_TYPE}")"
+
+      - name: Verify Bridge compatibility before releasing
+        if: steps.plan.outputs.verify_bridge == 'true'
+        run: |
+          python3 -B scripts/test-ci-runners.py
+          chmod +x scripts/test-bridge.sh
+          ./scripts/test-bridge.sh --hub-version "${{ steps.plan.outputs.BESZEL_VERSION }}"
+          python3 scripts/test-bridge-e2e.py --build --web-interface --hub-version "${{ steps.plan.outputs.BESZEL_VERSION }}"
+          python3 scripts/test-bridge-standalone.py --build --hub-version "${{ steps.plan.outputs.BESZEL_VERSION }}"
 
       - name: Build and smoke test images
         if: steps.plan.outputs.run_steps == 'true'
@@ -468,16 +491,24 @@ jobs:
           echo "Created and pushed tag: ${RELEASE_TAG}"
 
       - name: Create GitHub Release
-        if: steps.plan.outputs.RELEASE_TAG != ''
+        # Also runs for a pushed tag, which RELEASE_TAG leaves out because the
+        # tag already exists.
+        if: steps.plan.outputs.PUBLISH_RELEASE_TAG != ''
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ steps.plan.outputs.RELEASE_TAG }}
+          PUBLISH_RELEASE_TAG: ${{ steps.plan.outputs.PUBLISH_RELEASE_TAG }}
           RELEASE_NAME: ${{ steps.plan.outputs.RELEASE_NAME }}
           APP_VERSION: ${{ steps.plan.outputs.APP_VERSION }}
           BRIDGE_APP_VERSION: ${{ steps.plan.outputs.BRIDGE_APP_VERSION }}
           BESZEL_VERSION: ${{ steps.plan.outputs.BESZEL_VERSION }}
           IMAGE_TYPE: ${{ steps.plan.outputs.image_type }}
         run: |
+          # Publishing a release in the GitHub UI creates the tag that starts
+          # this run. Keep that release instead of failing on a duplicate.
+          if gh release view "${PUBLISH_RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "GitHub release ${PUBLISH_RELEASE_TAG} already exists; leaving it unchanged."
+            exit 0
+          fi
           notes="$(mktemp)"
           release_options=(--verify-tag)
           case "${IMAGE_TYPE}" in
@@ -497,4 +528,4 @@ jobs:
           esac
           printf '\n- Upstream release notes: https://github.com/henrygd/beszel/releases/tag/v%s\n' \
             "${BESZEL_VERSION}" >> "${notes}"
-          gh release create "${RELEASE_TAG}" --title "${RELEASE_NAME}" --notes-file "${notes}" "${release_options[@]}"
+          gh release create "${PUBLISH_RELEASE_TAG}" --title "${RELEASE_NAME}" --notes-file "${notes}" "${release_options[@]}"

@@ -8,19 +8,19 @@ on:
       - 'beszel_bridge/**'
       - 'docs/dashboards/beszel/**'
       - 'scripts/**'
-      - '.github/workflows/validate.yml'
-      - '.github/workflows/publish.yml'
+      - '.github/workflows/**'
   push:
+    # Release commits are prepared on dev and must be checked before tagging.
     branches:
       - main
+      - dev
     paths:
       - 'beszel_agent*/**'
       - 'beszel_hub*/**'
       - 'beszel_bridge/**'
       - 'docs/dashboards/beszel/**'
       - 'scripts/**'
-      - '.github/workflows/validate.yml'
-      - '.github/workflows/publish.yml'
+      - '.github/workflows/**'
   workflow_dispatch:
     inputs:
       full:
@@ -28,6 +28,10 @@ on:
         required: false
         default: true
         type: boolean
+
+# Every job only reads the repository; artifact uploads need no token scope.
+permissions:
+  contents: read
 
 jobs:
   static:
@@ -87,6 +91,9 @@ jobs:
       - name: End-to-end test (Hub + every Agent)
         run: ./scripts/test-e2e.sh --all-agents
 
+      - name: End-to-end test (two Hubs + one SSH-only Agent)
+        run: ./scripts/test-e2e.sh --multi-hub
+
   bridge-standalone:
     name: Standalone Bridge and Home Assistant
     runs-on: ubuntu-latest
@@ -120,7 +127,9 @@ jobs:
       - name: Bridge entities, hardware fixtures and dashboards
         run: |
           args=(--build --hub-version "${{ matrix.hub }}" --report .artifacts/bridge/report.json)
-          if [ "${{ matrix.hub }}" = "0.21.2" ]; then
+          # The web interface is checked once, against the Hub this repository pins.
+          pinned_hub="$(tr -d '[:space:]' < beszel_hub/beszel_version)"
+          if [ "${{ matrix.hub }}" = "${pinned_hub}" ]; then
             args+=(--web-interface)
           fi
           python3 scripts/test-bridge-e2e.py "${args[@]}"

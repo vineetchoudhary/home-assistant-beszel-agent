@@ -63,11 +63,11 @@ class StandaloneLab(e2e.Lab):
         self.password_file.chmod(0o444)
 
     def build(self):
-        version = re.search(r'^version: "([^"]+)"', (ROOT / "beszel_bridge/config.yaml").read_text(), re.M)[1]
         hub_source = self.directory / "hub-source"
         shutil.copytree(ROOT / "beszel_hub", hub_source)
         (hub_source / "beszel_version").write_text(self.args.hub_version + "\n")
         for name, image, source, extra in [("standalone", self.args.image, ROOT / "beszel_bridge", ["--target", "standalone"]), ("hub", self.args.hub_image, hub_source, [])]:
+            version = re.search(r'^version: "([^"]+)"', (source / "config.yaml").read_text(), re.M)[1]
             result = subprocess.run(["docker", "build", "--progress=plain", "--build-arg", "BUILD_FROM=ghcr.io/home-assistant/base:latest", "--build-arg", "BUILD_VERSION=" + version, *extra, "-t", image, str(source)], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             if result.returncode:
                 log = ROOT / ".artifacts/bridge/standalone" / (name + "-build.log")

@@ -8,10 +8,13 @@ Run commands from the repository root. Install Docker, Git and Python 3 with PyY
 | App image builds and startup | `./scripts/test-apps.sh` |
 | Startup using mock Supervisor options | `./scripts/test-apps.sh --supervisor` |
 | Hub registration and readings from all Agent variants | `./scripts/test-e2e.sh --all-agents` |
+| Two Hubs reading one SSH-only Agent | `./scripts/test-e2e.sh --multi-hub` |
 | Agent SSH key sources and authorization | `python3 scripts/test-agent-keys.py` |
 | Container runner regressions | `python3 -B scripts/test-ci-runners.py` |
 | Release planning and simulated publication | `python3 -B scripts/test-release-workflow.py` |
 | Bridge Go tests, vet, format and Linux builds | `./scripts/test-bridge.sh` |
+
+Release regressions cover different Bridge and Agent/Hub versions across scheduled updates, tag builds, forced rebuilds, every manual scope and the local bump helper. They run the workflow's own steps against a temporary Git remote with stubbed `gh` and Docker, so nothing is published.
 
 Pass an app directory to test one app, or `--no-smoke` to build without starting containers. `test-e2e.sh --keep` prints URLs, login and cleanup details for its lab. Use `test-e2e.sh --clean` to remove retained lab resources.
 
