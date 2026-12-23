@@ -73,7 +73,9 @@ A family includes its original readings and readable companions. For a narrower 
 | System information | Uptime, sample time, Agent connection/version, and host, OS and runtime metadata. |
 | Readable uptime | Text duration alongside uptime in seconds. |
 
-Home Assistant enables core readings, readable companions, filesystem overview and SMART overview by default. Most expanded detail entities start disabled. Unsupported readings are omitted or marked unavailable.
+Home Assistant enables core readings, readable system and disk sizes, filesystem overview and SMART overview by default. Most expanded detail entities start disabled, together with their readable companions. Unsupported readings are omitted or marked unavailable.
+
+A container keeps its entities when it is recreated under the same name, for example by an image update. Containers that share a name are told apart by their Docker ID.
 
 ## Per-system settings
 
@@ -132,7 +134,7 @@ Enabling existing optional entities and applying retention require Supervisor pe
 | Reading expiry (seconds) | `0` | Automatic uses the greater of 180 seconds and three poll intervals. An explicit value must be between that minimum and `86400`. |
 | Detail expiry (seconds) | `172800` | SMART, storage pool details and package inventory expire after `3600`–`31536000` seconds. |
 
-Fresh unchanged values refresh after the earlier of 60 seconds or half their MQTT expiry, checked on each poll. Reconnects and HA's MQTT birth message send fresh readings again. Use **Last sample** for the latest source time. When change-only publishing is on, attribute timestamps refer to the last published data change.
+Fresh unchanged values refresh after the earlier of 60 seconds or half their MQTT expiry, checked on each poll. Reconnects and HA's MQTT birth message send fresh readings again. Keep the clocks of the Hub and the Bridge synchronized. Readings from more than 30 seconds in the future are unavailable, and reading status explains a **Clock difference** in either direction. Use **Last sample** for the latest source time. When change-only publishing is on, attribute timestamps refer to the last published data change.
 
 ## System selection by ID
 
@@ -165,7 +167,7 @@ Exclude duplicate capacity from overlapping mounts or datasets. Combined usage i
 
 ### Connection changes and cleanup
 
-If the new connection cannot be verified as the same Hub and broker, the Bridge asks to remove its old discovery. Keep the old broker and settings available until cleanup succeeds. A failed first-time setup can be corrected directly if no discovery was published. Clean up before replacing the Hub or rotating its SSH key.
+If the new connection cannot be verified as the same Hub and broker, the Bridge asks to remove its old discovery. Keep the old broker and settings available until cleanup succeeds. If the old broker is gone for good, confirm **Apply without it**. Entities of the same Hub then keep their IDs and history on the new broker. The Bridge follows on its own when Supervisor provides another broker. A failed first-time setup can be corrected directly if no discovery was published. Clean up before replacing the Hub or rotating its SSH key.
 
 Excluded systems are removed on a successful sync. Inaccessible systems and missing components require five minutes of consecutive complete inventories before removal.
 

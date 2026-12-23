@@ -32,13 +32,13 @@ Release runs share a concurrency group across branches and scopes, and queued ru
 
 Other single-app choices rebuild the selected app at the current shared Agent/Hub version and create no GitHub release. `bridge_version` is accepted only with `image_type=bridge`.
 
-When adding an app, update the workflow's app table and choices and the release planner's `IMAGE_TYPES`. Publish its images before advertising installation because unchanged versions can make scheduled runs skip it.
+When adding an app, update the workflow's app table and choices and the release planner's `IMAGE_TYPES`. For one that bundles Beszel, create its checksums with `./scripts/pin-checksums.py VERSION DIRECTORY`. Publish its images before advertising installation because unchanged versions can make scheduled runs skip it.
 
 ## Versions and architectures
 
-The six Agent/Hub apps share the version in `beszel_agent/config.yaml` and pin upstream binaries in `beszel_version`. Automatic releases update both. Tag releases keep existing binary pins. Bridge can use an independent app version. Each image must match its app's version, and full builds preserve a newer Bridge version.
+The six Agent/Hub apps share the version in `beszel_agent/config.yaml` and pin upstream binaries in `beszel_version` and their checksums in `beszel_sha256`. Automatic releases update all three. A Beszel release without checksums stops the run before anything is built. Tag releases keep existing binary pins. Bridge can use an independent app version. Each image must match its app's version, and full builds preserve a newer Bridge version.
 
-For a shared app release, use `./scripts/bump-version.sh 0.21.2.1 --no-changelog`, update each changelog, commit and push to the default branch, then push the `v0.21.2.1` tag on that commit to build all apps with their existing upstream pins. Tag runs push no commits: the run fails unless the tagged commit has the Agent/Hub apps at the tag's version and Bridge at that version or newer, and Home Assistant offers the update only from the default branch. The default `all` scope preserves a newer Bridge version; add `--scope bridge` for Bridge-only preparation. Add `--beszel` only for an upstream update; app versions allow three or four components, upstream pins exactly three. The workflow's `all-except-bridge` option does not publish such a pre-bumped version: with upstream unchanged it skips, or with `force_rebuild` rebuilds the six images without a tag or release.
+For a shared app release, use `./scripts/bump-version.sh 0.21.2.1 --no-changelog`, update each changelog, commit and push to the default branch, then push the `v0.21.2.1` tag on that commit to build all apps with their existing upstream pins. Tag runs push no commits: the run fails unless the tagged commit has the Agent/Hub apps at the tag's version and Bridge at that version or newer, and Home Assistant offers the update only from the default branch. The default `all` scope preserves a newer Bridge version; add `--scope bridge` for Bridge-only preparation. Add `--beszel` only for an upstream update, which also pins the checksums; app versions allow three or four components, upstream pins exactly three. The workflow's `all-except-bridge` option does not publish such a pre-bumped version: with upstream unchanged it skips, or with `force_rebuild` rebuilds the six images without a tag or release.
 
 The Bridge has no bundled Beszel binary. Its [compatibility policy](../beszel_bridge/compatibility.json) records tested Hub versions. New versions are accepted automatically, and the workflow tests the candidate Hub before publishing.
 
@@ -46,7 +46,7 @@ Images use one multi-architecture manifest without an `-{arch}` suffix. Intel is
 
 ## Bridge release checks
 
-Bridge and full-repository releases run the Bridge checks against the candidate Hub version before publishing, including managed-settings, Ingress and standalone Docker checks. There is no manual readiness flag. The Bridge uses the stable app stage.
+Bridge and full-repository releases run the Bridge checks against the candidate Hub version before publishing, including managed-settings, Ingress and standalone Docker checks. There is no manual readiness flag. The Bridge uses the stable app stage. The [validation workflow](TESTING.md#continuous-integration) runs the same suites on every push, so check that it passed on the release commit before pushing a tag.
 
 Selecting Bridge also publishes `ghcr.io/vineetchoudhary/beszel-bridge` from Dockerfile target `standalone`, alongside the existing Supervisor image. Both use the Bridge's version, `latest`, amd64 and arm64. `all-except-bridge` skips both. The standalone target has no Home Assistant labels or Supervisor entrypoint, and publication remains part of the selected release workflow.
 

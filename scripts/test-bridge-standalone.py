@@ -66,6 +66,7 @@ class StandaloneLab(e2e.Lab):
         hub_source = self.directory / "hub-source"
         shutil.copytree(ROOT / "beszel_hub", hub_source)
         (hub_source / "beszel_version").write_text(self.args.hub_version + "\n")
+        e2e.pin_checksums(self.args.hub_version, hub_source)
         for name, image, source, extra in [("standalone", self.args.image, ROOT / "beszel_bridge", ["--target", "standalone"]), ("hub", self.args.hub_image, hub_source, [])]:
             version = re.search(r'^version: "([^"]+)"', (source / "config.yaml").read_text(), re.M)[1]
             result = subprocess.run(["docker", "build", "--progress=plain", "--build-arg", "BUILD_FROM=ghcr.io/home-assistant/base:latest", "--build-arg", "BUILD_VERSION=" + version, *extra, "-t", image, str(source)], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -182,12 +183,12 @@ def main():
     args.keep, args.capture_fixtures = False, None
     lab = StandaloneLab(args)
     try:
-        if args.build: lab.build()
-        lab.prepare()
-        lab.setup_checks()
-        lab.setup_ha()
-        lab.direct_ha_checks()
-        report = {"image_id": lab.docker("image", "inspect", args.image, "--format", "{{.Id}}"), "architecture": lab.docker("image", "inspect", args.image, "--format", "{{.Architecture}}"), "hub_version": args.hub_version, "tested_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "checks": lab.checks}
+        if args.build: lab.timed("build", lab.build)
+        lab.timed("hub_agent_bridge", lab.prepare)
+        lab.timed("setup", lab.setup_checks)
+        lab.timed("home_assistant", lab.setup_ha)
+        lab.timed("direct_api", lab.direct_ha_checks)
+        report = {"image_id": lab.docker("image", "inspect", args.image, "--format", "{{.Id}}"), "architecture": lab.docker("image", "inspect", args.image, "--format", "{{.Architecture}}"), "hub_version": args.hub_version, "tested_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "checks": lab.checks, "seconds": lab.durations}
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(report, indent=2) + "\n")
         print(f"PASS {len(lab.checks)} standalone checks", flush=True)

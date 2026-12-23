@@ -101,18 +101,6 @@ func (s *State) clearEntities(ctx context.Context, p publisher, dir string) erro
 	return nil
 }
 
-func (s *State) removeEntity(p publisher, dir, topic string) error {
-	entity := s.Topics[topic]
-	if err := s.clearEntity(p, topic); err != nil {
-		return err
-	}
-	if err := s.save(dir); err != nil {
-		s.Topics[topic] = entity
-		return err
-	}
-	return nil
-}
-
 func sortedMetricKeys() []string {
 	keys := make([]string, 0, len(metricDefinitions))
 	for key := range metricDefinitions {

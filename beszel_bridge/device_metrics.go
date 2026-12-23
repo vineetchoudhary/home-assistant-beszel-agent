@@ -115,7 +115,11 @@ func (b *telemetry) containerMetrics(result, stats collectionResult) {
 	}
 	for _, container := range result.Rows {
 		id := container.text("id")
-		b.component("containers", id)
+		identity := b.containers[id]
+		if identity == "" {
+			identity = id
+		}
+		b.component("containers", identity)
 		name := container.text("name")
 		if name == "" {
 			name = id
@@ -129,19 +133,19 @@ func (b *telemetry) containerMetrics(result, stats collectionResult) {
 		if status == "" && b.cfg.grouped("containers") {
 			status = "unknown"
 		}
-		b.text("containers", id, "status", prefix+" status", status, source, ttl, false, false, attrs)
+		b.text("containers", identity, "status", prefix+" status", status, source, ttl, false, false, attrs)
 		if state, ok := container.uint("health"); ok && state < 4 {
-			b.text("containers", id, "health", prefix+" health", []string{"none", "starting", "healthy", "unhealthy"}[state], source, ttl, false, false, nil)
+			b.text("containers", identity, "health", prefix+" health", []string{"none", "starting", "healthy", "unhealthy"}[state], source, ttl, false, false, nil)
 		}
 		v, ok := nonnegative(container, "cpu")
-		b.gauge("containers", id, "cpu", prefix+" CPU", v, ok, "%", "", source, ttl, false, nil)
+		b.gauge("containers", identity, "cpu", prefix+" CPU", v, ok, "%", "", source, ttl, false, nil)
 		v, ok = nonnegative(container, "memory")
-		b.gauge("containers", id, "memory", prefix+" memory", v*mib, ok, "B", "data_size", source, ttl, false, nil)
+		b.gauge("containers", identity, "memory", prefix+" memory", v*mib, ok, "B", "data_size", source, ttl, false, nil)
 		v, ok = nonnegative(container, "net")
-		b.gauge("containers", id, "bandwidth", prefix+" bandwidth", v, ok, "B/s", "data_rate", source, ttl, false, nil)
+		b.gauge("containers", identity, "bandwidth", prefix+" bandwidth", v, ok, "B/s", "data_rate", source, ttl, false, nil)
 		updatable, present := container.boolean("updatable")
-		b.flag("containers", id, "update_available", prefix+" image update available", updatable, present, "update", source, ttl, nil)
-		b.timestamp("containers", id, "last_updated", prefix+" last updated", source, false)
+		b.flag("containers", identity, "update_available", prefix+" image update available", updatable, present, "update", source, ttl, nil)
+		b.timestamp("containers", identity, "last_updated", prefix+" last updated", source, false)
 		if counts[container.text("name")] != 1 {
 			continue
 		}
@@ -158,7 +162,7 @@ func (b *telemetry) containerMetrics(result, stats collectionResult) {
 				rate, valid = nonnegative(row, []string{"ns", "nr"}[i])
 				rate *= mib
 			}
-			b.gauge("containers", id, direction, prefix+" "+direction, rate, valid && rate >= 0, "B/s", "data_rate", sampleSource, ttl, false, nil)
+			b.gauge("containers", identity, direction, prefix+" "+direction, rate, valid && rate >= 0, "B/s", "data_rate", sampleSource, ttl, false, nil)
 		}
 	}
 }

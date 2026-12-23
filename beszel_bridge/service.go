@@ -156,6 +156,7 @@ func (s *service) sync(ctx context.Context) error {
 	}
 	present := map[string]bool{}
 	count, degraded := 0, 0
+	var clock *clockError
 	now := s.now()
 	for _, system := range inventory.Systems {
 		if err = ctx.Err(); err != nil {
@@ -173,6 +174,7 @@ func (s *service) sync(ctx context.Context) error {
 		}
 		if dataErr != nil {
 			degraded++
+			errors.As(dataErr.error, &clock)
 		}
 		s.noteIssue(system.ID, err)
 	}
@@ -211,6 +213,9 @@ func (s *service) sync(ctx context.Context) error {
 		h.Error = ""
 		if degraded > 0 {
 			h.Error = fmt.Sprintf("%d systems have unavailable or invalid readings", degraded)
+		}
+		if clock != nil {
+			h.Error += ": " + clock.Error()
 		}
 		if !inventory.Complete {
 			h.Error = strings.TrimSpace(h.Error + " incomplete Hub inventory")
@@ -297,6 +302,9 @@ func (s *service) syncSystem(ctx context.Context, system System) error {
 	if valueErr != nil {
 		issues = append(issues, valueErr)
 	}
+	if clock := clockDifference(created, s.now(), s.hub.clockAhead(), s.cfg.StaleAfter); clock != nil {
+		issues = append(issues, clock)
+	}
 	isFresh := (system.Status == "up" || !validStatus) && fresh(created, s.now(), s.cfg.StaleAfter)
 	connection := ""
 	if system.Status == "up" && isFresh {
@@ -322,7 +330,7 @@ func (s *service) syncSystem(ctx context.Context, system System) error {
 		topic := s.state.discoveryTopic("sensor", system.ID, key)
 		if !s.cfg.originalComponentAllowed(key) {
 			if _, known := s.state.Topics[topic]; known {
-				if err = s.removeEntity(topic); err != nil {
+				if err = s.dropEntity(topic); err != nil {
 					return err
 				}
 			}
@@ -394,7 +402,7 @@ func (s *service) reconcile(present map[string]bool, now time.Time, complete boo
 			}
 		}
 		if remove {
-			if err := s.removeEntity(topic); err != nil {
+			if err := s.dropEntity(topic); err != nil {
 				return err
 			}
 		}
@@ -420,6 +428,11 @@ func (s *service) reconcile(present map[string]bool, now time.Time, complete boo
 	for id := range s.state.MissingSince {
 		if !remaining[id] {
 			delete(s.state.MissingSince, id)
+		}
+	}
+	for key, owner := range s.state.Containers {
+		if system, _, _ := strings.Cut(key, "/"); complete && !present[system] {
+			s.state.missContainer(key, owner, remaining[system], now)
 		}
 	}
 	if err := s.state.save(s.dir); err != nil {
@@ -473,6 +486,7 @@ func runCollector(ctx context.Context, c Config, dir string, h *health, monitor 
 			mqttConfig, attemptErr = resolveMQTT(ctx, c)
 		}
 		if attemptErr == nil {
+			state.followBroker(brokerAddress(mqttConfig))
 			attemptErr = state.initialize(info, c.DiscoveryPrefix, brokerAddress(mqttConfig))
 		}
 		if attemptErr == nil {
@@ -611,6 +625,9 @@ func retryPause(ctx context.Context, duration time.Duration, refresh <-chan stru
 	}
 }
 
+// brokerUnavailable marks a cleanup that never reached its MQTT broker.
+type brokerUnavailable struct{ error }
+
 func cleanup(ctx context.Context, c Config, dir string) error {
 	state, err := loadState(dir)
 	if err != nil {
@@ -624,14 +641,13 @@ func cleanup(ctx context.Context, c Config, dir string) error {
 	}
 	mqttConfig, err := resolveMQTT(ctx, c)
 	if err != nil {
-		return err
+		return &brokerUnavailable{err}
 	}
-	if state.Broker != brokerAddress(mqttConfig) {
-		return errors.New("cleanup requires the original MQTT broker configuration")
-	}
+	// The manifest may name a broker that Supervisor has since replaced. Clearing
+	// this Bridge's own topics on the configured broker is safe in any case.
 	client, err := connectMQTT(mqttConfig, state, make(chan bool, 1))
 	if err != nil {
-		return err
+		return &brokerUnavailable{err}
 	}
 	defer client.Disconnect(250)
 	pub := mqttPublisher{client: client}

@@ -127,7 +127,10 @@ def verify(lab):
     smart_key = lab.component_key("smart","smt000000000001","status")
     lab.wait("Essentials removes excluded discovery through live apply", lambda: lab.entity(smart_key) is None)
     availability = watcher.communicate(timeout=30)[0]
-    check("live settings keep the MQTT session and entity availability", availability.count("online") >= 2 and "offline" not in availability)
+    steady = availability.count("online") >= 2 and "offline" not in availability
+    if not steady:
+        print("Availability while settings changed:\n" + availability, flush=True)
+    check("live settings keep the MQTT session and entity availability", steady)
     def reason(key, code):
         return any(e["key"] == key and e["code"] == code for s in request("api/state")[1]["systems"] for e in s["entities"])
     lab.wait("web readings explain profile exclusion", lambda: reason(smart_key,"profile_filtered"))

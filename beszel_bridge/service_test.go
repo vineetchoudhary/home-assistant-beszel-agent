@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -128,7 +131,7 @@ func TestPublicationFreshnessDiscoveryAndCleanup(t *testing.T) {
 	if p.last(configTopic) != "" || len(state.Topics) != 7 {
 		t.Error("confirmed removal did not clean only system discovery")
 	}
-	if err := state.removeEntity(p, s.dir, "homeassistant/sensor/unrelated/config"); err == nil {
+	if err := state.clearEntity(p, "homeassistant/sensor/unrelated/config"); err == nil {
 		t.Error("cleanup accepted unrelated topics")
 	}
 }
@@ -190,6 +193,81 @@ func TestDiscoveryCleanupWritesTheManifestOnlyWhenInterrupted(t *testing.T) {
 		if message.value != "" || !message.retain {
 			t.Fatal("cleanup published something other than a retained removal", message)
 		}
+	}
+}
+
+// manifestWatcher counts how often the manifest changes between publications.
+type manifestWatcher struct {
+	recordingPublisher
+	filename string
+	last     []byte
+	writes   int
+}
+
+func (w *manifestWatcher) check() {
+	if data, _ := os.ReadFile(w.filename); !bytes.Equal(data, w.last) {
+		w.last = data
+		w.writes++
+	}
+}
+
+func (w *manifestWatcher) publish(topic string, payload any, retain bool) error {
+	w.check()
+	return w.recordingPublisher.publish(topic, payload, retain)
+}
+
+func TestRemovingEntitiesWritesTheManifestOnce(t *testing.T) {
+	now := time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC)
+	system := System{ID: "sys000000000001", Name: "Server", Status: "up"}
+	readings := func(components int, cfg Config) *telemetry {
+		b := newTelemetry(cfg, system, now)
+		b.scope("network", true)
+		for i := 0; i < components; i++ {
+			b.gauge("network", fmt.Sprintf("eth%d", i), "receive", fmt.Sprintf("Network eth%d receive", i), 1, true, "B/s", "data_rate", now, 180, false, map[string]any{"interface": fmt.Sprintf("eth%d", i)})
+		}
+		return b
+	}
+	for name, remove := range map[string]func(*service) error{
+		"profile change": func(s *service) error {
+			s.cfg.Profile = "essentials"
+			return s.reconcile(map[string]bool{system.ID: true}, now, true)
+		},
+		"name filter": func(s *service) error {
+			s.cfg.ComponentFilters = map[string]componentFilter{"network": {Exclude: []string{"eth*"}}}
+			return s.publishTelemetry(system, readings(40, s.cfg))
+		},
+		"missing components": func(s *service) error {
+			if err := s.publishTelemetry(system, readings(0, s.cfg)); err != nil {
+				return err
+			}
+			now = now.Add(6 * time.Minute)
+			return s.publishTelemetry(system, readings(0, s.cfg))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := telemetryService(t, readings(0, testConfig()))
+			if err := s.publishTelemetry(system, readings(40, s.cfg)); err != nil {
+				t.Fatal(err)
+			}
+			if len(s.state.Topics) != 80 {
+				t.Fatal("fixture did not discover its entities", len(s.state.Topics))
+			}
+			watcher := &manifestWatcher{filename: filepath.Join(s.dir, "bridge-state.json")}
+			watcher.last, _ = os.ReadFile(watcher.filename)
+			s.pub = watcher
+			if err := remove(s); err != nil {
+				t.Fatal(err)
+			}
+			watcher.check()
+			persisted, err := loadState(s.dir)
+			if err != nil || len(s.state.Topics) != 0 || len(persisted.Topics) != 0 {
+				t.Fatal("entities remain in the manifest", len(s.state.Topics), len(persisted.Topics), err)
+			}
+			// Missing components also record the start of their grace period.
+			if watcher.writes > 2 {
+				t.Fatalf("removing 80 entities rewrote the manifest %d times", watcher.writes)
+			}
+		})
 	}
 }
 

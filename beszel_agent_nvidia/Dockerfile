@@ -1,11 +1,12 @@
-ARG BUILD_FROM
+# Publishing passes BUILD_FROM. A local Supervisor build relies on this default.
+ARG BUILD_FROM=ghcr.io/home-assistant/base-debian:latest
 FROM $BUILD_FROM
 
 # Set shell
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # Copy configuration and run script
-COPY beszel_version /tmp/beszel_version
+COPY beszel_version beszel_sha256 /tmp/
 COPY run.sh /
 COPY healthcheck-http.sh /
 
@@ -57,6 +58,15 @@ RUN set -euo pipefail && \
             echo "[WARN] Download attempt $i failed, retrying..." && sleep 2; \
         fi; \
     done && \
+    # Install only the asset whose digest is pinned in beszel_sha256
+    BESZEL_SHA256=$(awk -v asset="${BESZEL_ASSET}" '$2 == asset { print $1 }' /tmp/beszel_sha256) && \
+    if [ -z "${BESZEL_SHA256}" ]; then \
+        echo "[ERROR] beszel_sha256 has no digest for ${BESZEL_ASSET}" && exit 1; \
+    fi && \
+    echo "${BESZEL_SHA256}  /tmp/beszel-agent.tar.gz" > /tmp/beszel.sha256 && \
+    if ! sha256sum -c /tmp/beszel.sha256; then \
+        echo "[ERROR] Checksum mismatch for ${BESZEL_ASSET}" && exit 1; \
+    fi && \
     \
     # Extract and install
     tar -xzf /tmp/beszel-agent.tar.gz -C /tmp beszel-agent && \
@@ -69,7 +79,7 @@ RUN set -euo pipefail && \
     # Cleanup
     apt-get purge -y wget && \
     apt-get autoremove -y && \
-    rm -f /tmp/beszel-agent.tar.gz /tmp/beszel_version && \
+    rm -f /tmp/beszel-agent.tar.gz /tmp/beszel.sha256 /tmp/beszel_version /tmp/beszel_sha256 && \
     echo "[INFO] Beszel Agent installed successfully with NVIDIA GPU and S.M.A.R.T. support"
 
 # Run the agent

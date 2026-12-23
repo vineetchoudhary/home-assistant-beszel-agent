@@ -4,9 +4,12 @@ Run commands from the repository root. Install Docker, Git and Python 3 with PyY
 
 | Check | Command |
 | --- | --- |
+| Every suite below, side by side | `./scripts/test-all.py` |
+| A short run before committing | `./scripts/test-all.py --quick` |
 | App configuration, versions and lint | `./scripts/test-apps.sh --static` |
 | App image builds and startup | `./scripts/test-apps.sh` |
 | Startup using mock Supervisor options | `./scripts/test-apps.sh --supervisor` |
+| Install, upgrade and start under a real Supervisor | `python3 scripts/test-supervisor.py` |
 | Hub registration and readings from all Agent variants | `./scripts/test-e2e.sh --all-agents` |
 | Two Hubs reading one SSH-only Agent | `./scripts/test-e2e.sh --multi-hub` |
 | Agent SSH key sources and authorization | `python3 scripts/test-agent-keys.py` |
@@ -18,6 +21,31 @@ Release regressions cover different Bridge and Agent/Hub versions across schedul
 
 Pass an app directory to test one app, or `--no-smoke` to build without starting containers. `test-e2e.sh --keep` prints URLs, login and cleanup details for its lab. Use `test-e2e.sh --clean` to remove retained lab resources.
 
+## Run everything
+
+`./scripts/test-all.py` runs the suites at the same time, four at once by default, and prints one line per suite. Each suite writes to `.artifacts/tests/<suite>.log`, and the end of a failing log is printed. A complete run takes about as long as its longest suite, the Bridge lab.
+
+- `--quick` runs the static checks, one Hub with one Agent and a short Bridge lab in a few minutes.
+- `--full` also repeats the Bridge lab for each older Hub version in [compatibility.json](../beszel_bridge/compatibility.json).
+- `--jobs N` changes how many suites run at once. Lower it if Docker has less than 8 GB of memory.
+- Name suites to run only those, for example `./scripts/test-all.py bridge supervisor`. `--list` prints every suite and its command.
+- Without Docker, `./scripts/test-all.py --quick release ci-runners static` runs the checks that start no container.
+
+## Real Supervisor
+
+`python3 scripts/test-supervisor.py` starts Home Assistant's [app devcontainer](https://github.com/home-assistant/devcontainer), which runs a real Supervisor with its own Docker daemon inside one privileged container. The apps are loaded as local apps, so the Supervisor validates each `config.yaml`, builds the images, stores the options and starts the containers itself. The first run downloads a few gigabytes of images. Later runs take about four minutes.
+
+It checks what a mock cannot:
+
+- The Supervisor accepts every app's configuration and lists the right version and architectures.
+- The published Bridge 0.21.2 is installed with options, then updated to this checkout. The update must import those options into the managed settings, because the Supervisor writes an empty `options.json` for an app without a schema.
+- An Agent starts with only a key, without `hub_url` and `token`, and serves the watchdog address.
+- The Hub starts, reads `app_url` and receives an Ingress address.
+
+Use `--all-agents` to install every Agent variant the machine supports, `--channel beta` or `--channel dev` to test an upcoming Supervisor, and `--keep` to leave the lab running for inspection. The report is at `.artifacts/supervisor/report.json`. The lab is one container labelled `beszel-test=supervisor`, and it is removed with its volumes when the test ends.
+
+The Supervisor passes only `BUILD_VERSION` and `BUILD_ARCH` to a local build. Each Dockerfile therefore sets a default `BUILD_FROM`, which the publishing workflow overrides.
+
 ## Bridge integration
 
 ```sh
@@ -26,6 +54,8 @@ python3 scripts/test-bridge-standalone.py --build
 ```
 
 The first command runs Hub, Agent, MQTT, Home Assistant and the Bridge through simulated Ingress. It checks publication, discovery, retention, profiles, recovery and the dashboard templates. The second checks the standalone image's login, persistent settings, MQTT readings and direct HA API. Its report is at `.artifacts/bridge/standalone/report.json`.
+
+The Bridge polls no more often than every 15 seconds and Home Assistant reloads MQTT 30 seconds after an entity is enabled, so the first command takes about 13 minutes. Its output marks every check that waited ten seconds or longer, and the report lists the seconds spent in each stage. `--quick` skips the malformed-data and synthetic hardware sections, which take most of that time.
 
 Use `--hub-version VERSION` to select a Hub without changing repository pins. To repeat the compatibility matrix, use `0.20.0`, `0.21.0`, `0.21.1` and `0.21.2`. See [tested versions](../beszel_bridge/compatibility.json). Container tests exercise the real MQTT and HA integrations using isolated data. Use the [HA OS checklist](MANUAL_CHECKLIST.md) for native platform and hardware checks.
 
@@ -62,4 +92,6 @@ Inside a running Bridge container, use `bridge status` for connection readiness,
 
 ## Continuous integration
 
-The [validation workflow](../.github/workflows/validate.yml) runs static, web form, and Agent SSH checks. The manual **full** run adds image builds, startup checks, both Bridge integration suites, and the Hub version matrix.
+The [validation workflow](../.github/workflows/validate.yml) runs on every pull request and every push to `main` or `dev` that changes an app, a script or a workflow. It runs the static, web form and Agent SSH checks, the real Supervisor test, and both Bridge integration suites against the pinned Hub. These are the checks a release is gated on, so a failure shows before a tag is pushed. A newer commit on the same branch cancels the run in progress.
+
+The manual **full** run adds image builds, startup checks, the Hub and Agent labs, and the Bridge suite for every tested Hub version.

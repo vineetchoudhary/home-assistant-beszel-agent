@@ -177,6 +177,8 @@ func (m *runtimeMonitor) record(system System, legacy map[string]string, source 
 			v.Available = system.Status == "down" || (system.Status == "up" && fresh(source, b.now, b.cfg.StaleAfter))
 			if v.Available {
 				v.Code, v.Reason = "available", "The Hub is reporting this system's connectivity."
+			} else if code, reason := b.unusable(source, b.cfg.StaleAfter, false); system.Status == "up" && code != "" {
+				v.Code, v.Reason = code, reason
 			}
 		} else if !b.cfg.enabled(v.Family) && v.Family != "diagnostics" {
 			v.Code, v.Reason = "profile_filtered", "This reading is not selected by this system's monitoring profile."
@@ -191,10 +193,10 @@ func (m *runtimeMonitor) record(system System, legacy map[string]string, source 
 				v.Reason = "Grouped mode omits this changing age reading. Use the status entity's last_updated attribute to calculate its age."
 			case !observed || !summary:
 				v.Code, v.Reason = "not_reported", "This grouped property or its parent status is missing or invalid in the latest Hub response."
-			case r.Source.IsZero() || r.Source.After(b.now.Add(30*time.Second)):
-				v.Code, v.Reason = "invalid_timestamp", "This grouped property has an invalid source timestamp and is omitted from the status attributes."
-			case !r.Snapshot && !fresh(r.Source, b.now, r.Definition.Expiry):
-				v.Code, v.Reason = "stale", "This grouped property's source is stale. It is omitted from the status attributes until valid data returns."
+			default:
+				if code, reason := b.unusable(r.Source, r.Definition.Expiry, r.Snapshot); code != "" {
+					v.Code, v.Reason = code, reason+" The status entity omits this property until valid data returns."
+				}
 			}
 		} else {
 			r, present := b.readings[key]
@@ -204,13 +206,14 @@ func (m *runtimeMonitor) record(system System, legacy map[string]string, source 
 			}
 			if present {
 				v.Value, v.Source = r.Value, r.Source
+				code, reason := b.unusable(r.Source, r.Definition.Expiry, r.Snapshot)
 				switch {
-				case r.Source.IsZero() || r.Source.After(b.now.Add(30*time.Second)):
-					v.Code, v.Reason = "invalid_timestamp", "The Hub did not provide a valid source timestamp."
+				case code != "" && code != "stale":
+					v.Code, v.Reason = code, reason
 				case !r.Snapshot && (system.Status == "down" || system.Status == "paused" || system.Status == "pending"):
 					v.Code, v.Reason = "system_offline", "The Hub reports this system as "+system.Status+"."
-				case !r.Snapshot && !fresh(r.Source, b.now, r.Definition.Expiry):
-					v.Code, v.Reason = "stale", "The latest source reading is older than its configured freshness limit."
+				case code != "":
+					v.Code, v.Reason = code, reason
 				default:
 					v.Available, v.Code, v.Reason = true, "available", "The Hub is providing a valid reading."
 				}

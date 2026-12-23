@@ -248,7 +248,9 @@ jobs:
           BESZEL_VERSION: ${{ steps.plan.outputs.BESZEL_VERSION }}
           IMAGE_TYPE: ${{ steps.plan.outputs.image_type }}
           RELEASE_TAG: ${{ steps.plan.outputs.RELEASE_TAG }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          bundled=()
           while IFS=$'\t' read -r id dir _suffix _platforms _base _test_kind; do
             [ -n "${id}" ] || continue
             version="${APP_VERSION}"
@@ -262,6 +264,7 @@ jobs:
             rm -f "${version_file}"
             if [ "${id}" != "bridge" ]; then
               printf '%s\n' "${BESZEL_VERSION}" > "${dir}/beszel_version"
+              bundled+=("${dir}")
             fi
             # Keep existing release links and notes on rebuilds at the same version.
             if [ "${version}" != "${current_version}" ]; then
@@ -271,6 +274,10 @@ jobs:
             fi
             echo "Prepared ${dir} version ${version}"
           done <<< "$(/tmp/select-apps.sh "${IMAGE_TYPE}")"
+          # Uses the network only for apps that move to another Beszel version.
+          if [ "${#bundled[@]}" -gt 0 ]; then
+            python3 -B scripts/pin-checksums.py "${BESZEL_VERSION}" "${bundled[@]}"
+          fi
 
       - name: Verify Bridge compatibility before releasing
         if: steps.plan.outputs.verify_bridge == 'true'
@@ -452,7 +459,7 @@ jobs:
             [ -n "${id}" ] || continue
             git add "${dir}/config.yaml" "${dir}/CHANGELOG.md"
             if [ "${dir}" != "beszel_bridge" ]; then
-              git add "${dir}/beszel_version"
+              git add "${dir}/beszel_version" "${dir}/beszel_sha256"
             fi
             SELECTED_DIRS="${SELECTED_DIRS} ${dir}"
           done <<< "$(/tmp/select-apps.sh "${IMAGE_TYPE}")"

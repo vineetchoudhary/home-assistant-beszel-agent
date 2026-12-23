@@ -115,6 +115,8 @@ type telemetry struct {
 	excludedReadings map[string]reading
 	observedReadings map[string]reading
 	familyIssues     []familyIssue
+	containers       map[string]string // Container identities by record ID.
+	clock            time.Duration     // How far the Hub's clock is ahead of this one.
 }
 
 func newTelemetry(c Config, system System, now time.Time) *telemetry {
@@ -183,9 +185,33 @@ func (b *telemetry) add(family, identity, metric, name, value, unit, device, sta
 		Source:     source, Snapshot: snapshot, Attributes: attributes}
 	if readable, ok := humanBytes(value, unit); ok {
 		// Text companions can change units without changing the numeric sensor's
-		// identity, precision, statistics or counter-reset handling.
-		b.text(family, identity, metric+"_readable", name+" readable", readable, source, ttl, true, snapshot, cloneAttrs(attributes))
+		// identity, precision, statistics or counter-reset handling. System and
+		// disk sizes show theirs by default. The companion of a component detail
+		// follows it, or every container would enable four text entities.
+		shown := enabled || identity == "" || family == "filesystems"
+		b.text(family, identity, metric+"_readable", name+" readable", readable, source, ttl, shown, snapshot, cloneAttrs(attributes))
 	}
+}
+
+// unusable explains why a source time rules a reading out, or returns nothing.
+func (b *telemetry) unusable(source time.Time, expiry int, snapshot bool) (code, reason string) {
+	if source.IsZero() {
+		return "invalid_timestamp", "The Hub did not provide a valid source timestamp."
+	}
+	if snapshot && !source.After(b.now.Add(clockTolerance)) {
+		return "", ""
+	}
+	if clockDifference(source, b.now, b.clock, expiry) != nil {
+		ahead := source.Sub(b.now)
+		if ahead > 0 {
+			return "clock_difference", "This timestamp is " + humanDuration(uint64(ahead.Seconds())) + " in the future. Synchronize the clocks of the Hub and this Bridge."
+		}
+		return "clock_difference", "The Hub's clock is " + humanDuration(uint64(-b.clock.Seconds())) + " behind this Bridge, so its current readings look old. Synchronize both clocks."
+	}
+	if !snapshot && !fresh(source, b.now, expiry) {
+		return "stale", "The latest source reading is older than its configured freshness limit."
+	}
+	return "", ""
 }
 func (b *telemetry) gauge(family, identity, metric, name string, v float64, ok bool, unit, device string, source time.Time, ttl int, enabled bool, attributes map[string]any) {
 	if !ok || !validNumber(v) {

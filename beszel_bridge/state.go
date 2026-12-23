@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,10 +47,12 @@ type State struct {
 	Broker           string                 `json:"broker"`
 	HistoryPurgeAt   time.Time              `json:"history_purge_at,omitzero"`
 	HistoryKeepDays  int                    `json:"history_keep_days,omitempty"`
+	// Containers holds the current container of each identity, by system/identity.
+	Containers map[string]containerOwner `json:"containers,omitempty"`
 }
 
 func loadState(dir string) (*State, error) {
-	s := &State{Topics: map[string]ownedEntity{}, MissingSince: map[string]time.Time{}, ComponentMissing: map[string]time.Time{}}
+	s := &State{Topics: map[string]ownedEntity{}, MissingSince: map[string]time.Time{}, ComponentMissing: map[string]time.Time{}, Containers: map[string]containerOwner{}}
 	data, err := os.ReadFile(filepath.Join(dir, "bridge-state.json"))
 	if os.IsNotExist(err) {
 		return s, nil
@@ -72,7 +75,23 @@ func loadState(dir string) (*State, error) {
 	if s.ComponentMissing == nil {
 		s.ComponentMissing = map[string]time.Time{}
 	}
+	if s.Containers == nil {
+		s.Containers = map[string]containerOwner{}
+	}
+	s.adoptContainers()
 	return s, nil
+}
+
+// followBroker accepts the configured broker as the one that holds this
+// Bridge's discovery. Saving other connection settings already offered to clean
+// up the previous broker. What remains is one that Supervisor replaced or that
+// the owner gave up, which cannot be cleaned up anymore. Unique IDs stay the
+// same, so Home Assistant keeps its entities.
+func (s *State) followBroker(address string) {
+	if s.Broker != "" && s.Broker != address {
+		slog.Warn("The MQTT broker changed; publishing discovery to the new broker")
+		s.Broker = address
+	}
 }
 func (s *State) initialize(info HubInfo, prefix, broker string) error {
 	hash := sha256.Sum256([]byte(strings.TrimSpace(info.Key)))
@@ -138,6 +157,16 @@ func (s *State) save(dir string) error {
 }
 
 func (s *State) removeManifest(dir string) error {
+	// Resuming later must find the container identities that only this file knows.
+	kept := map[string]containerOwner{}
+	for key, owner := range s.Containers {
+		if !owner.recreatable(key) {
+			kept[key] = owner
+		}
+	}
+	if len(kept) > 0 {
+		return (&State{Containers: kept}).save(dir)
+	}
 	if err := os.Remove(filepath.Join(dir, "bridge-state.json")); err != nil && !os.IsNotExist(err) {
 		return errors.New("cannot remove Bridge discovery manifest")
 	}

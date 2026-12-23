@@ -1,4 +1,5 @@
-ARG BUILD_FROM
+# Publishing passes BUILD_FROM. A local Supervisor build relies on this default.
+ARG BUILD_FROM=ghcr.io/home-assistant/base:latest
 FROM $BUILD_FROM
 
 # Set shell
@@ -6,7 +7,7 @@ SHELL ["/bin/sh", "-o", "pipefail", "-c"]
 
 # Copy configuration and run script
 COPY config.yaml /tmp/config.yaml
-COPY beszel_version /tmp/beszel_version
+COPY beszel_version beszel_sha256 /tmp/
 COPY run.sh /
 COPY healthcheck-http.sh /
 
@@ -35,7 +36,8 @@ RUN set -eu && \
     echo "[INFO] Detected architecture: ${ARCH} -> ${BESZEL_ARCH}" && \
     \
     # Download and install Beszel Agent with retries
-    DOWNLOAD_URL="https://github.com/henrygd/beszel/releases/download/v${BESZEL_VERSION}/beszel-agent_linux_${BESZEL_ARCH}.tar.gz" && \
+    BESZEL_ASSET="beszel-agent_linux_${BESZEL_ARCH}.tar.gz" && \
+    DOWNLOAD_URL="https://github.com/henrygd/beszel/releases/download/v${BESZEL_VERSION}/${BESZEL_ASSET}" && \
     echo "[INFO] Downloading from: ${DOWNLOAD_URL}" && \
     for i in 1 2 3; do \
         if curl --fail --location --silent --show-error --connect-timeout 30 --max-time 120 \
@@ -47,6 +49,15 @@ RUN set -eu && \
             echo "[WARN] Download attempt $i failed, retrying..." && sleep 2; \
         fi; \
     done && \
+    # Install only the asset whose digest is pinned in beszel_sha256
+    BESZEL_SHA256=$(awk -v asset="${BESZEL_ASSET}" '$2 == asset { print $1 }' /tmp/beszel_sha256) && \
+    if [ -z "${BESZEL_SHA256}" ]; then \
+        echo "[ERROR] beszel_sha256 has no digest for ${BESZEL_ASSET}" && exit 1; \
+    fi && \
+    echo "${BESZEL_SHA256}  /tmp/beszel-agent.tar.gz" > /tmp/beszel.sha256 && \
+    if ! sha256sum -c /tmp/beszel.sha256; then \
+        echo "[ERROR] Checksum mismatch for ${BESZEL_ASSET}" && exit 1; \
+    fi && \
     \
     # Extract and install
     tar -xzf /tmp/beszel-agent.tar.gz -C /tmp && \
@@ -57,7 +68,7 @@ RUN set -eu && \
     chmod +x /usr/local/bin/agent /run.sh /healthcheck-http.sh && \
     \
     # Cleanup
-    rm -rf /tmp/beszel-agent* /tmp/config.yaml /tmp/beszel_version && \
+    rm -rf /tmp/beszel-agent* /tmp/config.yaml /tmp/beszel.sha256 /tmp/beszel_version /tmp/beszel_sha256 && \
     echo "[INFO] Beszel Agent installed successfully with S.M.A.R.T. support"
 
 # Run the agent

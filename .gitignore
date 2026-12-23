@@ -1,7 +1,7 @@
 .DS_Store
 
-# Disposable Bridge test reports and capture intermediates.
-/.artifacts/bridge/
+# Disposable test logs, reports and capture intermediates.
+/.artifacts/
 /docs/bridge-evidence/
 /beszel_bridge/secrets/
 /beszel_bridge/.env

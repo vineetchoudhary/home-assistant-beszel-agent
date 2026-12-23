@@ -30,7 +30,7 @@ custom_volumes: []
 | `key` | `""` | Hub's complete SSH public key. For multiple Hubs, use one key per line. Required unless a key file is configured. |
 | `key_file` | `""` | File of public keys inside the app, such as `/ssl/beszel_authorized_keys`. Takes precedence over `key`. |
 | `hub_url` | `""` | Direct HTTP or HTTPS Hub URL, including its port and any base path. Home Assistant Ingress URLs do not work here. Set it together with `token`, or leave both empty for SSH-only use with one or more Hubs. |
-| `token` | `""` | Secret registration token from **Add System**. Set it together with `hub_url`, or leave both empty. |
+| `token` | `""` | Secret registration token from **Add System**. Set it together with `hub_url`, or leave both empty. It can also come [from a file](#registration-token-from-a-file). |
 | `environment_vars` | `[]` | Optional Beszel settings, supplied as `name` and `value` pairs. |
 | `custom_volumes` | `[]` | Optional checks for paths already visible inside the app. Leave empty for normal use. |
 
@@ -58,6 +58,18 @@ Both formats allow blank lines and comments starting with `#`. A configured `key
 You can also set `KEY` or `KEY_FILE` through `environment_vars` to override the corresponding option. The upstream `BESZEL_AGENT_KEY` and `BESZEL_AGENT_KEY_FILE` names are supported too.
 
 For more than one Hub, leave `hub_url` and `token` empty and list every Hub's key. In each Hub, add the system using Home Assistant's IP address and port `45876`. Every Hub must be able to reach the Agent over SSH. With `hub_url` and `token` set, the Agent serves that one Hub and stops listening for SSH while connected.
+
+### Registration token from a file
+
+To keep the token out of the app's options, save it in a file such as `/ssl/beszel_token`, leave `token` empty and add this entry to `environment_vars`:
+
+```yaml
+environment_vars:
+  - name: TOKEN_FILE
+    value: "/ssl/beszel_token"
+```
+
+Keep `hub_url` configured. The file may contain blank lines and comments starting with `#`. A missing, unreadable or empty file stops startup. A configured `token` takes precedence over the file.
 
 ### Environment variables
 

@@ -1,0 +1,105 @@
+name: Bug report
+description: Something in one of the Beszel apps does not work as documented
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Problems with Beszel itself, such as a wrong reading or a Hub feature, belong in the [upstream Beszel issues](https://github.com/henrygd/beszel/issues).
+
+        **Remove keys, tokens, passwords and public addresses from everything you paste.**
+  - type: dropdown
+    id: app
+    attributes:
+      label: App
+      options:
+        - Beszel Agent
+        - Beszel Agent (S.M.A.R.T.)
+        - Beszel Agent (Intel GPU)
+        - Beszel Agent (AMD GPU)
+        - Beszel Agent (NVIDIA GPU)
+        - Beszel Hub
+        - Beszel Bridge
+        - Beszel Bridge (standalone Docker image)
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: App version
+      description: Shown on the app's Info tab, or the image tag for the standalone Bridge.
+      placeholder: "0.21.2.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: installation
+    attributes:
+      label: Home Assistant installation
+      options:
+        - Home Assistant OS
+        - Home Assistant Supervised
+        - Home Assistant Container
+        - Not using Home Assistant
+    validations:
+      required: true
+  - type: input
+    id: ha-version
+    attributes:
+      label: Home Assistant versions
+      description: Core, Supervisor and Operating System from **Settings > About**.
+      placeholder: "Core 2026.12.0, Supervisor 2026.12.0, OS 16.3"
+  - type: dropdown
+    id: arch
+    attributes:
+      label: Architecture
+      options:
+        - amd64
+        - aarch64
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Install the app and set ...
+        2. Start the app
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: App configuration
+      description: The app's options as YAML, with every secret replaced by `REDACTED`. Leave this empty for the Bridge.
+      render: yaml
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Bridge diagnostics
+      description: Only for the Bridge. Drag in the file from **Download diagnostics** or paste its contents. It leaves out addresses, names, readings and credentials.
+  - type: textarea
+    id: logs
+    attributes:
+      label: App log
+      description: Copy it from the app's **Log** tab, starting at the last start of the app.
+      render: text
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched the existing issues and this is not a duplicate.
+          required: true
+        - label: I removed keys, tokens, passwords and public addresses from this report.
+          required: true

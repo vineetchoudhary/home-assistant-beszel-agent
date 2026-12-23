@@ -36,7 +36,7 @@ custom_volumes: []
 
 ## Advanced options
 
-Use the common Agent instructions for [multiple Hubs and key files](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent/DOCS.md#multiple-hubs-and-key-files), [environment variables](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent/DOCS.md#environment-variables), [private HTTPS certificates](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent/DOCS.md#private-https-certificates) and [custom volume checks](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent/DOCS.md#custom-volume-checks).
+Use the common Agent instructions for [multiple Hubs and key files](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent/DOCS.md#multiple-hubs-and-key-files), [token files](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent/DOCS.md#registration-token-from-a-file), [environment variables](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent/DOCS.md#environment-variables), [private HTTPS certificates](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent/DOCS.md#private-https-certificates) and [custom volume checks](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent/DOCS.md#custom-volume-checks).
 
 ## S.M.A.R.T. configuration
 

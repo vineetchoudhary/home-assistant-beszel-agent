@@ -31,6 +31,13 @@ STANDALONE = importlib.util.module_from_spec(STANDALONE_SPEC)
 STANDALONE_SPEC.loader.exec_module(STANDALONE)
 
 
+ALL_SPEC = importlib.util.spec_from_file_location(
+    "test_all", Path(__file__).with_name("test-all.py")
+)
+TEST_ALL = importlib.util.module_from_spec(ALL_SPEC)
+ALL_SPEC.loader.exec_module(TEST_ALL)
+
+
 class ExitingAgent:
     """The final diagnostic appears when the container finishes exiting."""
 
@@ -160,10 +167,10 @@ class BridgeBuildVersionTests(unittest.TestCase):
                                        image="test/bridge", hub_image="test/hub")
                 lab = lab_class(args)
                 self.addCleanup(shutil.rmtree, lab.directory, ignore_errors=True)
-                builds = []
+                builds, pins = [], []
 
                 def build(command, **kwargs):
-                    builds.append(command)
+                    (builds if command[0] == "docker" else pins).append(command)
                     return subprocess.CompletedProcess(command, 0, stdout="")
 
                 with patch.object(module, "ROOT", root), patch.object(module.subprocess, "run", side_effect=build):
@@ -172,6 +179,39 @@ class BridgeBuildVersionTests(unittest.TestCase):
                 for command, version in zip(builds, ("0.21.2.1", "0.21.2")):
                     self.assertIn("BUILD_VERSION=" + version, command)
                 self.assertEqual((lab.directory / "hub-source/beszel_version").read_text(), "0.21.3\n")
+                # The Hub image refuses a release whose checksums are not pinned.
+                self.assertEqual([command[-3:] for command in pins], [
+                    [str(BRIDGE_E2E.ROOT / "scripts/pin-checksums.py") if module is STANDALONE
+                     else str(root / "scripts/pin-checksums.py"), "0.21.3", str(lab.directory / "hub-source")]])
+
+
+class AllSuitesTests(unittest.TestCase):
+    def run_all(self, *arguments, docker=False):
+        """Run test-all.py without its suites and return the ones it would start."""
+        started = []
+
+        def suite(name, command):
+            started.append(name)
+            return name, 0, 0
+
+        with tempfile.TemporaryDirectory(prefix="beszel-all-") as directory, \
+                patch.object(TEST_ALL, "LOGS", Path(directory)), patch.object(TEST_ALL, "run_suite", side_effect=suite), \
+                patch.object(TEST_ALL.subprocess, "run", return_value=SimpleNamespace(returncode=0 if docker else 1)), \
+                patch.object(TEST_ALL.sys, "argv", ["test-all.py", *arguments]), patch("builtins.print"):
+            self.assertEqual(TEST_ALL.main(), 0)
+        return sorted(started)
+
+    def test_suites_without_containers_run_while_docker_is_stopped(self):
+        self.assertEqual(self.run_all("release", "ci-runners"), ["ci-runners", "release"])
+        self.assertEqual(self.run_all("--quick", "static"), ["static"])
+
+    def test_container_suites_still_need_docker(self):
+        for arguments in ((), ("--quick",), ("release", "bridge")):
+            with self.subTest(arguments=arguments), self.assertRaises(SystemExit) as stopped:
+                self.run_all(*arguments)
+            self.assertIn("Docker is not running. Without it, run ./scripts/test-all.py --quick release",
+                          str(stopped.exception))
+        self.assertIn("bridge", self.run_all(docker=True))
 
 
 if __name__ == "__main__":

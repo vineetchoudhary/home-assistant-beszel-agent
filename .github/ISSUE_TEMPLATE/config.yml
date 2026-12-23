@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Setup guides
+    url: https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/docs/INSTALLATION.md
+    about: Step-by-step installation and troubleshooting for every app.
+  - name: Beszel itself
+    url: https://github.com/henrygd/beszel/issues
+    about: Report wrong readings and Hub or Agent behavior that is not specific to these Home Assistant apps.
+  - name: Security vulnerability
+    url: https://github.com/vineetchoudhary/home-assistant-beszel-agent/security/advisories/new
+    about: Report vulnerabilities privately. Do not open a public issue.

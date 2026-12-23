@@ -115,6 +115,28 @@ func roundedNumber(n float64) string {
 	}
 	return number(n)
 }
+
+// clockTolerance is the clock difference that readings survive.
+const clockTolerance = 30 * time.Second
+
 func fresh(created, now time.Time, seconds int) bool {
-	return !created.IsZero() && !created.After(now.Add(30*time.Second)) && now.Sub(created) <= time.Duration(seconds)*time.Second
+	return !created.IsZero() && !created.After(now.Add(clockTolerance)) && now.Sub(created) <= time.Duration(seconds)*time.Second
+}
+
+// clockError means that current readings are unusable because the Hub and this
+// Bridge disagree about the time. Its text is stable, so it is logged once.
+type clockError struct{ text string }
+
+func (e *clockError) Error() string { return e.text }
+
+// clockDifference recognizes a source time in the future, or one that only looks
+// old because the Hub's clock is behind. ahead is the Hub's clock minus ours.
+func clockDifference(created, now time.Time, ahead time.Duration, seconds int) *clockError {
+	if created.After(now.Add(clockTolerance)) {
+		return &clockError{"the Hub's clock is ahead of this Bridge, synchronize both clocks"}
+	}
+	if ahead < -clockTolerance && !fresh(created, now, seconds) && fresh(created, now.Add(ahead), seconds) {
+		return &clockError{"the Hub's clock is behind this Bridge, synchronize both clocks"}
+	}
+	return nil
 }

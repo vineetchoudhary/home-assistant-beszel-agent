@@ -365,3 +365,42 @@ test('failed tests restore editable controls before showing the field error',asy
   assert.equal(a.doc.querySelector('[name=hub_email]').disabled,false);
   assert.equal(a.doc.querySelector('.form-error').textContent,message);
 });
+
+test('an unreachable previous broker needs its own confirmation before it is given up',async t=>{
+  const refusals=[
+    {error:'Remove this Bridge\u2019s discovery first.',code:'cleanup_required'},
+    {error:'The previous MQTT broker could not be reached.',code:'previous_broker_unavailable'}
+  ];
+  const pending=[];
+  const failure={get endpoint(){return pending.length ? 'settings' : '';},get response(){return pending.shift();}};
+  const a=await app({hash:'#settings',failure});t.after(a.close);
+  const puts=()=>a.calls.filter(c=>c.endpoint==='settings' && c.method==='PUT').map(c=>c.body);
+  const answer=async action=>{a.doc.querySelector(`[data-action=${action}]`).click();await a.settle();};
+  const submit=async()=>{pending.splice(0,pending.length,...refusals);change(a,'[name=mqtt_host]','new-broker');a.doc.getElementById('settings-form').requestSubmit();await a.settle();};
+
+  await submit();
+  assert.match(a.doc.querySelector('#modal-content').textContent,/discovery first/);
+  await answer('accept-confirm');
+  assert.match(a.doc.querySelector('#modal-content').textContent,/Continue without the previous broker\?.*could not be reached/);
+  assert.equal(puts().at(-1).cleanup_previous,true);
+  assert.equal(puts().at(-1).forget_previous,undefined);
+  // Declining keeps the edit and sends nothing else.
+  await answer('cancel-confirm');
+  assert.equal(puts().length,2);
+  assert.equal(a.doc.querySelector('[name=mqtt_host]').value,'new-broker');
+
+  await submit();await answer('accept-confirm');await answer('accept-confirm');
+  assert.equal(puts().at(-1).forget_previous,true);
+  assert.equal(puts().at(-1).config.mqtt_host,'new-broker');
+  assert.match(a.doc.querySelector('#toast').textContent,/Settings applied/);
+  assert.deepEqual(a.errors,[]);
+});
+
+test('a refusal that was already confirmed is shown instead of asked again',async t=>{
+  const failure={endpoint:'settings',response:{error:'Still refused.',code:'cleanup_required'}};
+  const a=await app({hash:'#settings',failure});t.after(a.close);
+  a.doc.getElementById('settings-form').requestSubmit();await a.settle();
+  a.doc.querySelector('[data-action=accept-confirm]').click();await a.settle();
+  assert.equal(a.calls.filter(c=>c.method==='PUT').length,2);
+  assert.match(a.doc.querySelector('.form-error').textContent,/Still refused/);
+});

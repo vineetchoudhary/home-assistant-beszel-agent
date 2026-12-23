@@ -13,6 +13,7 @@ from pathlib import Path
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -94,6 +95,9 @@ class Proxy(http.server.BaseHTTPRequestHandler):
                     if 'details_updated' in row: row['details_updated']=timestamp(10)
                     if 'created' in row: row['created']=millis if isinstance(row['created'],int) else timestamp()
                     if row.get('certInfo'): row['certInfo']['expires']=millis+30*86400000
+                if collection=='containers' and fault.get('recreated_container'):
+                    # An image update. The Hub still lists the replaced container.
+                    rows=rows+[dict(rows[0],id='fedcba654321')]; rows[0]['updated']=millis-60000
                 data=json.dumps({'page':1,'totalPages':1 if rows else 0,'totalItems':len(rows),'items':rows}).encode(); status=200
             elif parsed.path.endswith('/api/beszel/package-updates'):
                 row=fixture['package_updates']; row['checkedAt']=int(now.timestamp())-36000
@@ -132,6 +136,14 @@ server.serve_forever()
 '''
 
 
+def pin_checksums(version, source):
+    """Let a copied app build another Beszel release, as a version bump does."""
+    result = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/pin-checksums.py"), version, str(source)],
+                            text=True, capture_output=True)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip())
+
+
 class Lab:
     def __init__(self, args):
         self.args = args
@@ -140,6 +152,7 @@ class Lab:
         self.containers = []
         self.network_created = False
         self.checks = []
+        self.durations = {}
         self.publishing_measurements = {}
         self.ha_url = ""
 
@@ -147,6 +160,7 @@ class Lab:
         hub_source = self.directory / "hub-source"
         shutil.copytree(ROOT / "beszel_hub", hub_source)
         (hub_source / "beszel_version").write_text(self.args.hub_version + "\n")
+        pin_checksums(self.args.hub_version, hub_source)
         for name, image, source in [("bridge", self.args.image, ROOT / "beszel_bridge"), ("hub", self.args.hub_image, hub_source)]:
             app_version = re.search(r'^version: "([^"]+)"', (source / "config.yaml").read_text(), re.M).group(1)
             log = self.directory / (name + "-build.log")
@@ -188,15 +202,27 @@ class Lab:
         with urllib.request.urlopen(request, timeout=20) as response:
             return json.load(response)
 
+    def timed(self, name, action):
+        """Run one stage of the lab and record how long it took."""
+        started = time.monotonic()
+        try:
+            return action()
+        finally:
+            self.durations[name] = round(time.monotonic() - started)
+            print(f"TIME {name} {self.durations[name]}s", flush=True)
+
     def wait(self, title, condition, timeout=90):
-        deadline = time.monotonic() + timeout
+        started = time.monotonic()
+        deadline = started + timeout
         last_error = "condition not satisfied"
         while time.monotonic() < deadline:
             try:
                 result = condition()
                 if result:
                     self.checks.append(title)
-                    print("PASS " + title, flush=True)
+                    waited = time.monotonic() - started
+                    # Name the slow checks, so a run that drags shows where.
+                    print("PASS " + title + (f" ({waited:.0f}s)" if waited >= 10 else ""), flush=True)
                     return result
             except Exception as error:
                 # Do not print HTTP response bodies or auth-bearing commands.
@@ -204,13 +230,13 @@ class Lab:
             time.sleep(2)
         raise RuntimeError(title + " timed out (" + last_error + ")")
 
-    def snapshot(self, dashboard=False, customize=False, enable_key=None, disable_key=None):
+    def snapshot(self, dashboard=False, customize=False, enable_keys=(), disable_key=None):
         args = ["exec", self.ha, "python", "/repo/scripts/bridge-ha-verify.py"]
         if dashboard:
             args.append("--dashboard")
         if customize:
             args.append("--customize")
-        if enable_key:
+        for enable_key in enable_keys:
             args.extend(["--enable-key", enable_key])
         if disable_key:
             args.extend(["--disable-key", disable_key])
@@ -237,6 +263,21 @@ class Lab:
         # The container writes this private file as root. Read it with the same
         # container user, rather than the unprivileged Linux CI host account.
         return json.loads(self.docker("exec", self.bridge, "cat", "/data/bridge-state.json"))
+
+    def leaving(self):
+        """Unique IDs of entities whose component the current Hub data lacks.
+
+        The synthetic fixture replaces the live Agent's hardware, so that
+        Agent's own CPU cores and interfaces finish the Bridge's five-minute
+        removal grace at some point during the fixture checks. A check that
+        compares identities across such a moment leaves them out. Their return
+        is verified once the fixture is gone.
+        """
+        state = self.bridge_state()
+        missing = state.get("component_missing", {})
+        return {self.namespace + "_" + entity["system"] + "_" + entity["metric"]
+                for entity in state["topics"].values()
+                if entity.get("component") and entity["system"] + "/" + entity["component"] in missing}
 
     def readable(self, key):
         entity = self.entity(key)
@@ -267,9 +308,22 @@ class Lab:
         fault.write_text(json.dumps({"expanded": True}))
         combined = "filesystems_combined_usage"
         self.wait("weighted multi-disk usage reaches HA", lambda: self.entity(combined) and self.entity(combined)["state"] == "14")
-        self.wait("source temperature reaches HA", lambda: self.entity("temperature") and self.entity("temperature")["state"] in ("40", "40.0"))
         ambient = self.component_key("temperatures", "ambient", "temperature")
-        self.snapshot(enable_key=ambient)
+        core = self.component_key("cpu", "0", "usage")
+        raw_metric = "attribute_" + hashlib.sha256(b"id:199").hexdigest()[:24]
+        raw_key = self.component_key("smart_attributes", "smt000000000001", raw_metric)
+        prefix = self.namespace + "_" + self.system_id + "_"
+
+        def detailed_start_disabled():
+            registry = {row["unique_id"]: row for row in self.snapshot()["entities"]}
+            return (all(prefix + key in registry for key in (ambient, core, raw_key))
+                    and registry[prefix + core]["disabled_by"] == "integration")
+
+        self.wait("detailed entities are discovered but start disabled", detailed_start_disabled)
+        # Home Assistant reloads MQTT thirty seconds after an entity is
+        # enabled. Enable all three now, so the lab waits for one reload.
+        self.snapshot(enable_keys=[ambient, core, raw_key])
+        self.wait("source temperature reaches HA", lambda: self.entity("temperature") and self.entity("temperature")["state"] in ("40", "40.0"))
         self.wait("observed zero temperature remains a valid sensor", lambda: self.entity(ambient) and self.entity(ambient)["state"] in ("0", "0.0"))
         smart = self.component_key("smart", "smt000000000001", "status")
         seconds = self.component_key("smart", "smt000000000001", "power_on_seconds")
@@ -282,21 +336,14 @@ class Lab:
         assert self.entity("uptime_human")["state"] == "20 hours"
         self.checks.append("SMART metadata, raw seconds and readable durations reach HA")
         self.wait("readable byte companions are available by default", lambda: self.entity("memory_total_readable") and self.entity("memory_total_readable")["state"] == "8.59 GB")
-        core = self.component_key("cpu", "0", "usage")
-        registry = self.snapshot()["entities"]
-        entity = next(row for row in registry if row["unique_id"] == self.namespace + "_" + self.system_id + "_" + core)
-        assert entity["disabled_by"] == "integration", "Detailed entity was enabled by default"
-        self.snapshot(enable_key=core)
         self.wait("user can enable a detailed CPU entity", lambda: self.entity(core) and self.entity(core)["state"] in ("10", "10.0"))
-        raw_metric = "attribute_" + hashlib.sha256(b"id:199").hexdigest()[:24]
-        raw_key = self.component_key("smart_attributes", "smt000000000001", raw_metric)
-        self.snapshot(enable_key=raw_key)
         self.wait("raw SMART attribute preserves large integer metadata", lambda: self.entity(raw_key) and self.entity(raw_key)["attributes"].get("raw_value") == "9007199254740993")
-        self.enable_all_entity_checks()
-        self.publishing_checks()
-        self.readable_metric_checks()
-        self.history_retention_checks()
-        self.grouped_entity_checks()
+        self.timed("enable_all", self.enable_all_entity_checks)
+        self.timed("publishing", self.publishing_checks)
+        self.timed("readable", self.readable_metric_checks)
+        self.timed("history_retention", self.history_retention_checks)
+        self.timed("grouping", self.grouped_entity_checks)
+        self.timed("recreated_container", self.recreated_container_checks)
         fault.write_text(json.dumps({"expanded": True, "expanded_bad_disk": True}))
         self.wait("invalid disk makes aggregate unavailable without hiding CPU", lambda: self.entity(combined)["state"] == "unavailable" and self.readable("cpu_usage"))
         fault.write_text(json.dumps({"expanded": True}))
@@ -314,7 +361,7 @@ class Lab:
         tracked = set(keys) | {"cpu_usage", "memory_usage", "disk_usage", "network_receive", "network_transmit",
                                "uptime", "uptime_human", "last_sample", "disk_capacity", "filesystems_combined_capacity",
                                self.component_key("smart", "smt000000000001", "status"),
-                               self.component_key("containers", "abcdef123456", "status"),
+                               self.component_key("containers", "name:web", "status"),
                                self.component_key("services", "svc000000000001", "state")}
         identities = {row["unique_id"]: row["entity_id"] for row in snapshot["entities"]
                       if row["unique_id"] in {prefix + key for key in tracked} or row["unique_id"].startswith(self.namespace + "_bridge_")}
@@ -393,7 +440,9 @@ class Lab:
         self.wait("readable sizes and rates coexist with original numeric entities", lambda: match(original))
         companion = self.entity("memory_total_readable")
         assert "unit_of_measurement" not in companion["attributes"] and "state_class" not in companion["attributes"], "Readable text was treated as numeric statistics"
-        baseline = {entity["unique_id"]: entity["entity_id"] for entity in self.snapshot()["entities"]}
+        leaving = self.leaving()
+        baseline = {entity["unique_id"]: entity["entity_id"] for entity in self.snapshot()["entities"]
+                    if entity["unique_id"] not in leaving}
         fault = self.directory / "proxy-fault.json"
         fault.write_text(json.dumps({"expanded": True, "readable_precision": True}))
         self.wait("readable units change automatically and percentages use two decimal places", lambda: match({
@@ -406,10 +455,12 @@ class Lab:
         self.assert_identities_preserved(baseline)
 
     def grouped_entity_checks(self):
+        leaving = self.leaving()
         baseline = self.snapshot()
-        identities = {entity["unique_id"]: entity["entity_id"] for entity in baseline["entities"]}
+        identities = {entity["unique_id"]: entity["entity_id"] for entity in baseline["entities"]
+                      if entity["unique_id"] not in leaving}
         smart = self.component_key("smart", "smt000000000001", "status")
-        container = self.component_key("containers", "abcdef123456", "status")
+        container = self.component_key("containers", "name:web", "status")
         service = self.component_key("services", "svc000000000001", "state")
         details = set()
         for entity in self.bridge_state()["topics"].values():
@@ -469,14 +520,30 @@ class Lab:
         self.wait("disabling grouping restores individual detail discovery", individual, timeout=120)
         self.assert_identities_preserved(preserved)
 
+    def recreated_container_checks(self):
+        status = self.component_key("containers", "name:web", "status")
+        leaving = self.leaving()
+        identities = {entity["unique_id"]: entity["entity_id"] for entity in self.snapshot()["entities"]
+                      if entity["unique_id"] not in leaving}
+        fault = self.directory / "proxy-fault.json"
+        fault.write_text(json.dumps({"expanded": True, "recreated_container": True}))
+        self.wait("an updated container reports its new Docker ID through the same entity",
+                  lambda: self.entity(status) and self.entity(status)["attributes"].get("container_id") == "fedcba654321")
+        self.assert_identities_preserved(identities)
+        self.checks.append("recreating a container preserves its entity IDs")
+        fault.write_text(json.dumps({"expanded": True}))
+
     def enable_all_entity_checks(self):
         baseline = self.snapshot()
         # Pick an actual detailed GPU entity rather than assuming its source key.
         gpu = next(entity for entity in baseline["entities"] if "_gpus_" in entity["unique_id"] and entity["disabled_by"] == "integration")
         user_disabled = gpu["unique_id"].removeprefix(self.namespace + "_" + self.system_id + "_")
+        leaving = self.leaving()
         baseline = self.snapshot(disable_key=user_disabled)
-        identities = {entity["unique_id"]: entity["entity_id"] for entity in baseline["entities"]}
-        disabled = {entity["unique_id"] for entity in baseline["entities"] if entity["disabled_by"] == "integration"}
+        identities = {entity["unique_id"]: entity["entity_id"] for entity in baseline["entities"]
+                      if entity["unique_id"] not in leaving}
+        disabled = {entity["unique_id"] for entity in baseline["entities"]
+                    if entity["disabled_by"] == "integration" and entity["unique_id"] not in leaving}
         assert disabled, "Expanded fixture needs integration-disabled entities"
         self.stop_bridge()
         self.options["enable_all_entities"] = True
@@ -500,9 +567,11 @@ class Lab:
         self.wait("turning enable_all_entities off keeps existing entities enabled", all_enabled)
 
     def history_retention_checks(self):
+        leaving = self.leaving()
         baseline = self.snapshot()
         cpu = next(entity for entity in baseline["entities"] if entity["unique_id"] == self.namespace + "_" + self.system_id + "_cpu_usage")
-        identities = {entity["unique_id"]: (entity["entity_id"], entity["disabled_by"]) for entity in baseline["entities"]}
+        identities = {entity["unique_id"]: (entity["entity_id"], entity["disabled_by"]) for entity in baseline["entities"]
+                      if entity["unique_id"] not in leaving}
 
         def history(seed=False):
             command = ["exec", self.ha, "python", "/repo/scripts/bridge-ha-history.py", "--entity-id", cpu["entity_id"]]
@@ -752,8 +821,9 @@ with urllib.request.urlopen(r,timeout=15) as response: print(response.read().dec
         self.save_options()
         self.start_bridge()
         self.wait("remote HTTPS base-path Hub with private CA", self.metric_ready)
-        self.data_fault_checks()
-        self.expanded_metric_checks()
+        if not self.args.quick:
+            self.timed("data_faults", self.data_fault_checks)
+            self.timed("hardware_fixtures", self.expanded_metric_checks)
         self.wait("live Agent entity identities return after synthetic fixtures", lambda: self.assert_identities_preserved(identities), timeout=120)
         # Require a new successful sync after restart, not a restored HA value.
         self.wait("remote Hub performs a successful sync", lambda: '"hub_connected":true' in self.docker("exec", self.bridge, "/usr/local/bin/bridge", "status").replace(" ", ""))
@@ -776,9 +846,17 @@ with urllib.request.urlopen(r,timeout=15) as response: print(response.read().dec
             status = json.loads(self.docker("exec", self.bridge, "/usr/local/bin/bridge", "status"))
             return status.get("mqtt_connected") and status.get("last_sync") != before and self.metric_ready()
         self.wait("broker restart recovers entity state", reconnected, timeout=120)
+        # Home Assistant announces itself once it has started and its discovery has
+        # settled, which can be long after its entities are back. The Bridge then
+        # syncs again and briefly marks the Hub offline. Wait for that here, or it
+        # would disturb whichever later check watches availability.
+        self.docker("exec", "-d", self.broker, "sh", "-c",
+                    "mosquitto_sub -W 300 -t homeassistant/status > /tmp/ha-status")
         self.docker("restart", self.ha)
         self.ha_url = "http://127.0.0.1:" + self.port(self.ha, "8123/tcp")
         self.wait("HA restart rediscovers existing entities", self.metric_ready, timeout=180)
+        self.wait("HA announces that it restarted",
+                  lambda: "online" in self.docker("exec", self.broker, "cat", "/tmp/ha-status").split(), timeout=180)
         self.assert_identities_preserved(identities)
         self.snapshot(dashboard=True)
         self.checks.append("both standard-card dashboard templates imported with actual entity IDs")
@@ -836,6 +914,7 @@ def main():
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--web-interface", action="store_true", help="Verify managed setup, hot changes and ingress security in the real stack")
     parser.add_argument("--build", action="store_true", help="Build the Bridge and a Hub app pinned to --hub-version first")
+    parser.add_argument("--quick", action="store_true", help="Skip the malformed-data and synthetic hardware sections, which take most of the run")
     parser.add_argument("--report", type=Path)
     parser.add_argument("--capture-fixtures", type=Path, help="Save sanitized readonly API responses in a new version directory")
     parser.add_argument("--prepare-screenshots", action="store_true", help="With --keep, prepare expanded example data and the storage dashboard for browser screenshots")
@@ -847,12 +926,12 @@ def main():
     lab = Lab(args)
     try:
         if args.build:
-            lab.build()
-        lab.prepare()
-        lab.setup_ha()
+            lab.timed("build", lab.build)
+        lab.timed("hub_agent_bridge", lab.prepare)
+        lab.timed("home_assistant", lab.setup_ha)
         if args.keep:
             print("Browser test URL: " + lab.ha_url, flush=True)
-        lab.exercise()
+        lab.timed("entities", lab.exercise)
         if args.prepare_screenshots:
             lab.prepare_screenshots()
         if args.web_interface:
@@ -860,14 +939,14 @@ def main():
             spec = importlib.util.spec_from_file_location("bridge_web_verify", ROOT / "scripts/bridge-web-verify.py")
             web_verify = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(web_verify)
-            web_verify.verify(lab)
+            lab.timed("web_interface", lambda: web_verify.verify(lab))
         report = {"app_version": lab.docker("run", "--rm", "--entrypoint", "/usr/local/bin/bridge", args.image, "version"),
-                  "hub_version": args.hub_version, "ha_image": HA_IMAGE,
+                  "hub_version": args.hub_version, "ha_image": HA_IMAGE, "quick": args.quick,
                   "tested_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                   "bridge_image_id": lab.docker("image", "inspect", args.image, "--format", "{{.Id}}"),
                   "bridge_architecture": lab.docker("image", "inspect", args.image, "--format", "{{.Architecture}}"),
                   "hub_image_id": lab.docker("image", "inspect", args.hub_image, "--format", "{{.Id}}"),
-                  "checks": lab.checks, "publishing_measurements": lab.publishing_measurements,
+                  "checks": lab.checks, "seconds": lab.durations, "publishing_measurements": lab.publishing_measurements,
                   "supervisor_validated": False, "remote_machine": "isolated HTTPS proxy topology; physical remote deployment not tested"}
         if args.keep:
             report["retained_environment"] = {"ha_url": lab.ha_url, "directory": str(lab.directory), "network": lab.tag, "containers": lab.containers}

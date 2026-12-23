@@ -200,7 +200,7 @@ func TestDiscoveryChangesAndRemovalRefreshReadings(t *testing.T) {
 		t.Fatal("changed discovery did not refresh a potentially reloaded entity")
 	}
 	topic := l.s.state.discoveryTopic("sensor", l.system.ID, "memory_total")
-	if err := l.s.removeEntity(topic); err != nil {
+	if err := l.s.dropEntity(topic); err != nil {
 		t.Fatal(err)
 	}
 	before = len(l.p.messages)

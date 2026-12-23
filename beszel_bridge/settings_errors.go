@@ -52,7 +52,7 @@ var settingLabels = map[string]string{
 	"enable_all_entities": "Enable optional entities", "history_retention_days": "History retention", "publish_only_changes": "Publish only changed readings",
 	"poll_interval": "Update interval", "stale_after": "Reading expiry", "detail_stale_after": "Detail expiry", "disk_aggregate_exclude": "Combined disk exclusions",
 	"discovery_prefix": "Discovery prefix", "ha_status_topic": "Home Assistant status topic", "revision": "Settings version",
-	"clear_mqtt_password": "Clear saved MQTT password", "clear_home_assistant_token": "Clear saved Home Assistant token", "cleanup_previous": "Previous discovery cleanup",
+	"clear_mqtt_password": "Clear saved MQTT password", "clear_home_assistant_token": "Clear saved Home Assistant token", "cleanup_previous": "Previous discovery cleanup", "forget_previous": "Previous broker",
 	"username": "Username", "password": "Password", "action": "Maintenance action", "config": "Settings", "cleanup": "Discovery cleanup",
 }
 

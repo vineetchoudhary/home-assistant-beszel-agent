@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"strings"
 	"sync"
 	"time"
 )
@@ -37,6 +38,7 @@ type settingsRequest struct {
 	ClearMQTTPassword       bool   `json:"clear_mqtt_password"`
 	ClearHomeAssistantToken bool   `json:"clear_home_assistant_token"`
 	CleanupPrevious         bool   `json:"cleanup_previous"`
+	ForgetPrevious          bool   `json:"forget_previous"`
 }
 
 type actionError struct {
@@ -227,24 +229,39 @@ func (a *application) apply(ctx context.Context, request settingsRequest) error 
 	} else if identityChanged && state.Namespace != "" {
 		// A different address can still be the same Hub and broker. Verify that
 		// before requiring discovery cleanup, without changing the manifest.
-		verification := errors.New("connection identity could not be verified")
+		verification, sameHub := errors.New("connection identity could not be verified"), false
 		if hub, hubErr := newHub(compiled); hubErr == nil {
 			defer hub.client.CloseIdleConnections()
 			if info, infoErr := hub.info(ctx); infoErr == nil {
+				sameHub = state.initialize(info, compiled.DiscoveryPrefix, state.Broker) == nil
 				if mqtt, mqttErr := resolveMQTT(ctx, compiled); mqttErr == nil {
 					verification = state.initialize(info, compiled.DiscoveryPrefix, brokerAddress(mqtt))
 				}
 			}
 		}
-		if verification != nil {
-			if !request.CleanupPrevious {
-				return &actionError{409, "cleanup_required", "This connection may use a different Hub, MQTT broker or discovery prefix. Remove this Bridge's discovery from the previous broker before applying it. Recorded history is kept."}
+		switch {
+		case verification == nil:
+		case request.ForgetPrevious:
+			// The collector moves an unchanged Hub's discovery to the new broker
+			// and keeps its identities. Another Hub starts its own manifest.
+			if !sameHub {
+				if err := state.removeManifest(a.dir); err != nil {
+					return err
+				}
 			}
+		case !request.CleanupPrevious:
+			return &actionError{409, "cleanup_required", "This connection may use a different Hub, MQTT broker or discovery prefix. Remove this Bridge's discovery from the previous broker before applying it. Recorded history is kept."}
+		default:
 			previous := cloneConfig(old)
 			if err := previous.validate(); err != nil {
 				return errors.New("the previous connection settings must be corrected before cleanup")
 			}
-			if err := cleanup(ctx, previous, a.dir); err != nil {
+			err := cleanup(ctx, previous, a.dir)
+			var unavailable *brokerUnavailable
+			if errors.As(err, &unavailable) {
+				return &actionError{409, "previous_broker_unavailable", "The previous MQTT broker could not be reached, so this Bridge's discovery was not removed from it (" + strings.TrimSuffix(err.Error(), ".") + "). Continue only if Home Assistant no longer uses that broker. Recorded history is kept."}
+			}
+			if err != nil {
 				return err
 			}
 		}

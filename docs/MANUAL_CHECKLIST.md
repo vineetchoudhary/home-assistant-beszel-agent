@@ -2,6 +2,8 @@
 
 For contributors testing on a disposable or backed-up Home Assistant system. Record the app, HA OS, Supervisor, Core, Hub and architecture versions with each result. These manual checks track platform acceptance separately from the automated publishing checks.
 
+The [real Supervisor test](TESTING.md#real-supervisor) automates installation, the options import on upgrade, direct-access rejection and startup in a container. The items below still need an actual Home Assistant OS system.
+
 - [ ] Install and configure the Bridge using the [setup guide](../beszel_bridge/DOCS.md#setup), with Protection mode enabled.
 - [ ] Open the unconfigured app through Ingress, complete web setup, and confirm there is no generated Configuration form. Upgrade an existing installation and confirm all options import, IDs survive and later Supervisor options rewrites do not replace web edits.
 - [ ] Verify authenticated Ingress access, admin sidebar visibility, direct-access rejection, relative asset paths, private backups and password redaction on actual Supervisor.

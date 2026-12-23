@@ -169,14 +169,24 @@ def main():
             (ssl / "invalid").write_text("this-is-not-an-ssh-public-key\n")
             (ssl / "unreadable").write_text(multiple)
             (ssl / "unreadable").chmod(0)
+            (ssl / "token").write_text("\n# Registration token\r\n  key-regression-test\r\n")
             key_file = "/ssl/hub keys"
             both = {"accepted": keys[:2], "rejected": keys[2:]}
             # An exported empty HUB_URL makes the Agent warn about its WebSocket
             # client, so SSH-only mode must log nothing about WebSocket at all.
             ssh_only = {
                 **both, "logged": ["SSH-only mode"], "not_logged": ["Hub URL:", "WebSocket"],
-                "absent_env": ["HUB_URL", "TOKEN", "BESZEL_AGENT_HUB_URL", "BESZEL_AGENT_TOKEN"],
+                "absent_env": ["HUB_URL", "TOKEN", "TOKEN_FILE", "BESZEL_AGENT_HUB_URL", "BESZEL_AGENT_TOKEN",
+                               "BESZEL_AGENT_TOKEN_FILE"],
             }
+            # The Agent warns about its WebSocket client if it cannot read a token.
+            from_file = {**both, "logged": ["Hub URL: http://127.0.0.1:1", "Using token from file: /ssl/token"],
+                         "not_logged": ["SSH-only mode", "Error creating WebSocket client"],
+                         "absent_env": ["TOKEN", "BESZEL_AGENT_TOKEN", "BESZEL_AGENT_TOKEN_FILE"]}
+
+            def token_file(path, name="TOKEN_FILE"):
+                return {"token": "", "key": multiple, "environment_vars": [{"name": name, "value": path}]}
+
             hub = {"name": "HUB_URL", "value": "http://127.0.0.1:1"}
             token = {"name": "TOKEN", "value": "key-regression-test"}
 
@@ -248,6 +258,21 @@ def main():
                     "environment_vars": [hub, token],
                 }, {**both, "logged": ["Hub URL: http://127.0.0.1:1", "Token configured"],
                     "not_logged": ["SSH-only mode"]}),
+                ("TOKEN_FILE instead of a token", token_file("/ssl/token"), from_file),
+                ("prefixed TOKEN_FILE", token_file("/ssl/token", "BESZEL_AGENT_TOKEN_FILE"), from_file),
+                ("token option takes precedence over TOKEN_FILE", {
+                    **token_file("/ssl/missing"), "token": "key-regression-test",
+                }, {**both, "logged": ["Token configured"], "not_logged": ["Using token from file"]}),
+                ("missing TOKEN_FILE", token_file("/ssl/missing"),
+                 {"error": "'TOKEN_FILE' must point to a readable regular file"}),
+                ("unreadable TOKEN_FILE", token_file("/ssl/unreadable"), {
+                    "error": "'TOKEN_FILE' must point to a readable regular file", "user": "65534:65534",
+                }),
+                ("comment-only TOKEN_FILE", token_file("/ssl/comments"),
+                 {"error": "'TOKEN_FILE' contains no token"}),
+                ("TOKEN_FILE without a hub_url stays SSH-only", {
+                    **token_file("/ssl/token"), "hub_url": "",
+                }, ssh_only),
             ]
             for app in apps:
                 for name, options, expectations in cases:

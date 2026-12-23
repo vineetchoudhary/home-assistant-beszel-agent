@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 	"time"
 )
@@ -70,6 +71,17 @@ func TestReadableCompanionsAcrossByteMetricFamilies(t *testing.T) {
 			t.Errorf("%s: got %q (%t), want %q", key, r.Value, exists, want)
 		}
 	}
+	for key, want := range map[string]bool{
+		"memory_total_readable": true, "disk_capacity_readable": true, "network_bandwidth_readable": true,
+		metricKey("smart", "smt000000000001", "capacity_readable"):  true,
+		metricKey("containers", "abcdef123456", "memory_readable"):  false,
+		metricKey("services", "svc000000000001", "memory_readable"): false,
+		metricKey("disk_io", "root", "read_total_readable"):         false,
+	} {
+		if b.readings[key].Definition.Enabled != want {
+			t.Errorf("%s: enabled by default is not %t", key, want)
+		}
+	}
 	families := map[string]bool{}
 	for key, raw := range b.readings {
 		if raw.Definition.Unit != "B" && raw.Definition.Unit != "B/s" {
@@ -83,8 +95,13 @@ func TestReadableCompanionsAcrossByteMetricFamilies(t *testing.T) {
 		if companion.Component != raw.Component || companion.Family != raw.Family || !companion.Source.Equal(raw.Source) || companion.Snapshot != raw.Snapshot || companion.Definition.Expiry != raw.Definition.Expiry {
 			t.Fatalf("%s lost source identity or freshness", key)
 		}
-		if !companion.Definition.Enabled || companion.Definition.Domain != "sensor" || companion.Definition.Unit != "" || companion.Definition.DeviceClass != "" || companion.Definition.StateClass != "" {
-			t.Fatalf("%s must be enabled text without numeric statistics", companion.Key)
+		if companion.Definition.Domain != "sensor" || companion.Definition.Unit != "" || companion.Definition.DeviceClass != "" || companion.Definition.StateClass != "" {
+			t.Fatalf("%s must be text without numeric statistics", companion.Key)
+		}
+		// System and disk sizes are shown by default, component details are not.
+		_, identity, _ := strings.Cut(raw.Component, ":")
+		if want := raw.Definition.Enabled || identity == "" || raw.Family == "filesystems"; companion.Definition.Enabled != want {
+			t.Fatalf("%s: enabled by default is %t, want %t", companion.Key, companion.Definition.Enabled, want)
 		}
 		companion.Attributes["companion_only"] = true
 		if raw.Attributes["companion_only"] != nil {

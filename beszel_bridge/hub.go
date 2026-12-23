@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 //go:embed compatibility.json
@@ -78,6 +80,7 @@ type Hub struct {
 	tokenMu sync.RWMutex
 	authMu  sync.Mutex
 	slots   chan struct{}
+	clock   atomic.Int64 // How far the Hub's clock is ahead, in nanoseconds.
 }
 
 func newHub(c Config) (*Hub, error) {
@@ -124,6 +127,9 @@ func (h *Hub) raw(ctx context.Context, method, endpoint string, payload any, out
 		return fmt.Errorf("Hub network/TLS request failed: %w", safeNetworkError(err))
 	}
 	defer response.Body.Close()
+	if date, dateErr := http.ParseTime(response.Header.Get("Date")); dateErr == nil {
+		h.clock.Store(int64(time.Until(date)))
+	}
 	if response.StatusCode != http.StatusOK {
 		return &apiError{Status: response.StatusCode, Operation: strings.Split(endpoint, "?")[0]}
 	}
@@ -203,6 +209,8 @@ func (h *Hub) sessionToken() string {
 	defer h.tokenMu.RUnlock()
 	return h.token
 }
+
+func (h *Hub) clockAhead() time.Duration { return time.Duration(h.clock.Load()) }
 
 func (h *Hub) info(ctx context.Context) (HubInfo, error) {
 	var info HubInfo

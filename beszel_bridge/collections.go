@@ -150,6 +150,7 @@ func optionalUnsupported(err error) bool {
 
 func (s *service) expandedTelemetry(ctx context.Context, system System, sample *Sample) *telemetry {
 	b := newTelemetry(s.cfg, system, s.now())
+	b.clock = s.hub.clockAhead()
 	for _, entity := range s.state.Topics {
 		if entity.System == system.ID {
 			b.known[entity.Metric] = true
@@ -245,7 +246,11 @@ func (s *service) expandedTelemetry(ctx context.Context, system System, sample *
 	}
 	probes := s.fetchJobs(ctx, probeJobs)
 	b.smartMetrics(get("smart_devices"))
-	b.containerMetrics(get("containers"), get("container_stats"))
+	containers := get("containers")
+	if s.cfg.enabled("containers") {
+		containers, b.containers = s.state.trackContainers(system.ID, containers, s.cfg.excludedComponents, b.now)
+	}
+	b.containerMetrics(containers, get("container_stats"))
 	b.serviceMetrics(get("systemd_services"))
 	b.poolMetrics(get("zfs_pools"), sample)
 	b.monitorMetrics(get("network_monitors"), probes, prefix)

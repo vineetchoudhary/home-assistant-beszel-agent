@@ -211,8 +211,12 @@ func componentDescriptionFor(family, component, name string, attrs map[string]an
 	// Filters match the source identity and names. The entity label is only
 	// used below to recover a source name, since its own words ("Temperature",
 	// "Container") would otherwise match patterns such as *temp* or C*.
-	result := componentDescription{ID: family + ":" + identity, Family: family, Identity: identity, Name: identity, Aliases: []string{identity}}
-	for _, field := range []string{"display_name", "name", "service", "device", "interface", "source_name", "filesystem", "target"} {
+	source := identity
+	if family == "containers" {
+		source = strings.TrimPrefix(identity, containerNamePrefix)
+	}
+	result := componentDescription{ID: family + ":" + identity, Family: family, Identity: identity, Name: source, Aliases: []string{source}}
+	for _, field := range []string{"display_name", "name", "service", "device", "interface", "source_name", "filesystem", "target", "container_id"} {
 		var value string
 		switch raw := attrs[field].(type) {
 		case string:

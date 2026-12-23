@@ -86,7 +86,7 @@ func (s *service) publishTelemetry(system System, b *telemetry) error {
 	for _, topic := range topics {
 		entity := s.state.Topics[topic]
 		if !b.componentAllowed(entity.Family, entity.Component) && b.filterDecided(entity) {
-			if err := s.removeEntity(topic); err != nil {
+			if err := s.dropEntity(topic); err != nil {
 				return err
 			}
 			continue
@@ -124,7 +124,7 @@ func (s *service) publishTelemetry(system System, b *telemetry) error {
 		}
 		// Remove only this Bridge's replaced discovery after its summary was
 		// successfully published from a complete, fresh inventory.
-		if err := s.removeEntity(topic); err != nil {
+		if err := s.dropEntity(topic); err != nil {
 			return err
 		}
 	}
@@ -154,7 +154,7 @@ func (s *service) reconcileComponents(system string, b *telemetry) error {
 	}
 	for topic, entity := range s.state.Topics {
 		if entity.System == system && remove[entity.Component] {
-			if err := s.removeEntity(topic); err != nil {
+			if err := s.dropEntity(topic); err != nil {
 				return err
 			}
 		}

@@ -1,0 +1,39 @@
+name: Feature request
+description: Suggest an improvement to one of the Beszel apps
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Requests for Beszel itself, such as a new metric or a Hub feature, belong in the [upstream Beszel issues](https://github.com/henrygd/beszel/issues).
+  - type: dropdown
+    id: app
+    attributes:
+      label: App
+      multiple: true
+      options:
+        - Beszel Agent (any variant)
+        - Beszel Hub
+        - Beszel Bridge
+        - Documentation
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do
+      description: The situation or setup that the apps do not handle well today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would help
+      description: The option, behavior or documentation you would like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Workarounds you have tried

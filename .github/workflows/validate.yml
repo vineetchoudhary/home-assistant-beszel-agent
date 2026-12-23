@@ -24,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       full:
-        description: 'Also build every image and run the smoke and Supervisor tests'
+        description: 'Also build every image, run the smoke and Hub with Agent tests, and repeat the Bridge suite for every tested Hub version'
         required: false
         default: true
         type: boolean
@@ -33,10 +33,16 @@ on:
 permissions:
   contents: read
 
+# A newer commit on the same branch replaces a run that is still in progress.
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   static:
     name: Static checks
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -67,6 +73,7 @@ jobs:
   agent-keys:
     name: Agent SSH authentication
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -78,8 +85,9 @@ jobs:
         run: python3 scripts/test-agent-keys.py
 
   integration:
-    name: Build, smoke and Supervisor tests
+    name: Build, smoke and mock Supervisor tests
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     if: github.event_name == 'workflow_dispatch' && inputs.full
     steps:
       - name: Checkout repository
@@ -94,10 +102,29 @@ jobs:
       - name: End-to-end test (two Hubs + one SSH-only Agent)
         run: ./scripts/test-e2e.sh --multi-hub
 
+  supervisor:
+    name: Real Home Assistant Supervisor
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install, upgrade and start the apps under a real Supervisor
+        run: python3 scripts/test-supervisor.py --all-agents
+
+      - name: Save Supervisor validation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: supervisor
+          path: .artifacts/supervisor/report.json
+          retention-days: 7
+
   bridge-standalone:
     name: Standalone Bridge and Home Assistant
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' && inputs.full
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -111,20 +138,52 @@ jobs:
         with:
           name: bridge-standalone
           path: .artifacts/bridge/standalone/report.json
+          retention-days: 7
+
+  bridge-hubs:
+    name: Select Hub versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      hubs: ${{ steps.select.outputs.hubs }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      # Every run checks the Hub this repository pins, the one a release ships
+      # with. The manual full run repeats the suite for each tested Hub version.
+      - name: Select Hub versions
+        id: select
+        env:
+          FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.full }}
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json, os, pathlib
+          pinned = pathlib.Path("beszel_hub/beszel_version").read_text().strip()
+          hubs = [pinned]
+          if os.environ["FULL"] == "true":
+              tested = json.loads(pathlib.Path("beszel_bridge/compatibility.json").read_text())["tested_hub_versions"]
+              hubs = tested + [pinned] * (pinned not in tested)
+          print("hubs=" + json.dumps(hubs))
+          PY
 
   bridge-integration:
     name: Bridge and Home Assistant (Hub ${{ matrix.hub }})
+    needs: bridge-hubs
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' && inputs.full
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        hub: ["0.20.0", "0.21.0", "0.21.1", "0.21.2"]
+        hub: ${{ fromJSON(needs.bridge-hubs.outputs.hubs) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
 
       - name: Bridge entities, hardware fixtures and dashboards
+        env:
+          # Another Hub version reads its checksums from the GitHub API.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           args=(--build --hub-version "${{ matrix.hub }}" --report .artifacts/bridge/report.json)
           # The web interface is checked once, against the Hub this repository pins.
@@ -140,3 +199,4 @@ jobs:
         with:
           name: bridge-hub-${{ matrix.hub }}
           path: .artifacts/bridge/report.json
+          retention-days: 7

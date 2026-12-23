@@ -116,7 +116,7 @@ function systemTable(systems) {
 
 
 function reasonBadge(e) {
-  const labels = {available:"Available", stale:"Stale", grouped:"Grouped", profile_filtered:"Profile filter", component_filtered:"Component filter", system_filtered:"Excluded", system_offline:"System offline", invalid_timestamp:"Invalid timestamp", not_reported:"Not reported", mqtt_disconnected:"MQTT offline", hub_disconnected:"Hub offline", permission_denied:"Permission denied", unsupported:"Unsupported", fetch_failed:"Source error", publish_failed:"Publish failed", setup_required:"Setup required", paused:"Paused", system_missing:"Not in inventory"};
+  const labels = {available:"Available", stale:"Stale", grouped:"Grouped", profile_filtered:"Profile filter", component_filtered:"Component filter", system_filtered:"Excluded", system_offline:"System offline", invalid_timestamp:"Invalid timestamp", clock_difference:"Clock difference", not_reported:"Not reported", mqtt_disconnected:"MQTT offline", hub_disconnected:"Hub offline", permission_denied:"Permission denied", unsupported:"Unsupported", fetch_failed:"Source error", publish_failed:"Publish failed", setup_required:"Setup required", paused:"Paused", system_missing:"Not in inventory"};
   return badge(labels[e.code] || titleCase(e.code), e.available ? "green" : e.code === "grouped" ? "blue" : ["profile_filtered","component_filtered","system_filtered"].includes(e.code) ? "neutral" : "amber");
 }
 
@@ -311,14 +311,21 @@ function showFormError(err, form) {
   target.focus({preventScroll:true}); target.scrollIntoView?.({block:"center",behavior:"smooth"});
 }
 
+// Each refusal that the owner can confirm names the request flag that accepts it.
+const connectionConfirmations = {
+  cleanup_required:["cleanup_previous","Update connection identity?","Remove previous discovery and apply"],
+  previous_broker_unavailable:["forget_previous","Continue without the previous broker?","Apply without it"]
+};
 async function saveConfiguration(config) {
   const request = requestFor(config);
-  try { return await api("settings",{method:"PUT",body:JSON.stringify(request)}); }
-  catch (err) {
-    if (err.code !== "cleanup_required") throw err;
-    if (!await confirmAction("Update connection identity?",err.message,"Remove previous discovery and apply",true)) return null;
-    request.cleanup_previous = true;
-    return api("settings",{method:"PUT",body:JSON.stringify(request)});
+  for (;;) {
+    try { return await api("settings",{method:"PUT",body:JSON.stringify(request)}); }
+    catch (err) {
+      const [flag,title,label] = connectionConfirmations[err.code] || [];
+      if (!flag || request[flag]) throw err;
+      if (!await confirmAction(title,err.message,label,true)) return null;
+      request[flag] = true;
+    }
   }
 }
 

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 import yaml
 
@@ -19,6 +20,9 @@ ROOT = Path(__file__).resolve().parent.parent
 SPEC = importlib.util.spec_from_file_location("release_plan", ROOT / "scripts/release-plan.py")
 RELEASE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(RELEASE)
+PIN_SPEC = importlib.util.spec_from_file_location("pin_checksums", ROOT / "scripts/pin-checksums.py")
+PIN = importlib.util.module_from_spec(PIN_SPEC)
+PIN_SPEC.loader.exec_module(PIN)
 # BaseLoader keeps `on` a key and every scalar the string GitHub reads.
 PUBLISH = yaml.load((ROOT / ".github/workflows/publish.yml").read_text(), Loader=yaml.BaseLoader)
 VALIDATE = yaml.load((ROOT / ".github/workflows/validate.yml").read_text(), Loader=yaml.BaseLoader)
@@ -146,6 +150,29 @@ def shell_command(script, step, job, workflow):
     if shell == "bash":
         return ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)]
     raise ValueError("Unsupported shell: " + shell)
+
+
+ASSET = "beszel-agent_linux_amd64.tar.gz"
+
+
+def checksums(version):
+    """The pin file of a fixture app. Each fixture release repeats its last digit."""
+    return f"# Beszel {version}\n{version[-1] * 64}  {ASSET}\n"
+
+
+def fixture_app(directory, version):
+    (directory / "beszel_version").write_text(version + "\n")
+    (directory / "beszel_sha256").write_text(checksums(version))
+    (directory / "Dockerfile").write_text(f'BESZEL_ASSET="{ASSET}"\n')
+
+
+def fixture_releases(directory, *versions):
+    """GitHub's release API for these versions only. Any other lookup fails."""
+    directory.mkdir()
+    for version in versions:
+        (directory / version).write_text(json.dumps({"assets": [
+            {"name": ASSET, "digest": "sha256:" + version[-1] * 64}, {"name": "other.txt", "digest": None}]}))
+    return directory.as_uri() + "/"
 
 
 def install(path, body):
@@ -456,6 +483,41 @@ class WorkflowConfigurationTests(unittest.TestCase):
         self.assertEqual(VALIDATE["on"]["push"]["branches"], ["main", "dev"])
         self.assertEqual(VALIDATE["permissions"], {"contents": "read"})
 
+    def test_every_run_checks_the_pinned_hub_and_a_full_run_every_tested_hub(self):
+        job = VALIDATE["jobs"]["bridge-hubs"]
+        step = next(step for step in job["steps"] if step.get("id") == "select")
+        self.assertEqual(job["outputs"]["hubs"], "${{ steps.select.outputs.hubs }}")
+        consumer = VALIDATE["jobs"]["bridge-integration"]
+        self.assertEqual(consumer["needs"], "bridge-hubs")
+        self.assertEqual(consumer["strategy"]["matrix"]["hub"], "${{ fromJSON(needs.bridge-hubs.outputs.hubs) }}")
+        # Releases are gated on these suites, so no trigger may skip them.
+        for name in ("bridge-hubs", "bridge-integration", "bridge-standalone", "supervisor"):
+            self.assertNotIn("if", VALIDATE["jobs"][name])
+        cases = [("push", "", "0.99.0", ["0.99.0"]), ("pull_request", "", "0.99.0", ["0.99.0"]),
+                 ("workflow_dispatch", False, "0.99.0", ["0.99.0"]),
+                 ("workflow_dispatch", True, "0.99.0", ["0.98.0", "0.99.0"]),
+                 # A Hub pinned by an automatic update is not in the tested list yet.
+                 ("workflow_dispatch", True, "0.99.1", ["0.98.0", "0.99.0", "0.99.1"])]
+        with tempfile.TemporaryDirectory(prefix="beszel-validate-") as name:
+            sandbox = Path(name)
+            for directory in ("beszel_hub", "beszel_bridge"):
+                (sandbox / directory).mkdir()
+            (sandbox / "beszel_bridge/compatibility.json").write_text(
+                json.dumps({"tested_hub_versions": ["0.98.0", "0.99.0"]}))
+            script, output = sandbox / "step.sh", sandbox / "output"
+            script.write_text(step["run"])
+            for event, full, pinned, expected in cases:
+                with self.subTest(event=event, full=full, pinned=pinned):
+                    (sandbox / "beszel_hub/beszel_version").write_text(pinned + "\n")
+                    output.write_text("")
+                    context = {"github": {"event_name": event}, "inputs": {"full": full}}
+                    environment = dict(os.environ, GITHUB_OUTPUT=str(output),
+                                       FULL=interpolate(step["env"]["FULL"], context))
+                    completed = subprocess.run(shell_command(script, step, job, VALIDATE), cwd=sandbox,
+                                               env=environment, capture_output=True, text=True)
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    self.assertEqual(output.read_text(), "hubs=" + json.dumps(expected) + "\n")
+
     def test_hub_matrix_checks_the_web_interface_against_the_pinned_hub(self):
         job = VALIDATE["jobs"]["bridge-integration"]
         step = next(step for step in job["steps"] if "matrix.hub" in step.get("run", ""))
@@ -466,7 +528,7 @@ class WorkflowConfigurationTests(unittest.TestCase):
             (sandbox / "bin").mkdir()
             install(sandbox / "bin/python3", '#!/usr/bin/env bash\nprintf \'%s\\n\' "$@"\n')
             environment = {"PATH": str(sandbox / "bin") + os.pathsep + os.environ["PATH"]}
-            for hub in job["strategy"]["matrix"]["hub"] + ["0.99.1"]:
+            for hub in ["0.20.0", "0.21.2", "0.99.1"]:
                 with self.subTest(hub=hub):
                     script = sandbox / "step.sh"
                     script.write_text(interpolate(step["run"], {"matrix": {"hub": hub}}))
@@ -522,8 +584,11 @@ class ReleaseWorkflowTests(unittest.TestCase):
             (directory / "config.yaml").write_text('version: "0.21.1.3"\n')
             (directory / "CHANGELOG.md").write_text("original notes\n")
             if app != "beszel_bridge":
-                (directory / "beszel_version").write_text("0.21.1\n")
-        shutil.copyfile(ROOT / "scripts/release-plan.py", self.directory / "scripts/release-plan.py")
+                fixture_app(directory, "0.21.1")
+        for script in ("release-plan.py", "pin-checksums.py"):
+            shutil.copyfile(ROOT / "scripts" / script, self.directory / "scripts" / script)
+        # Version 0.21.1 is already pinned, so looking it up again would fail.
+        self.env["BESZEL_RELEASE_API"] = fixture_releases(sandbox / "releases", "0.21.2")
         # A real checkout of branch main with a real origin, as actions/checkout leaves it.
         self.git("init", "-q")
         self.git("symbolic-ref", "HEAD", "refs/heads/main")
@@ -725,10 +790,22 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertIn("/releases/tag/v0.21.2)", self.origin("show", "main:" + app + "/CHANGELOG.md"))
             if app != "beszel_bridge":
                 self.assertEqual(self.origin("show", "main:" + app + "/beszel_version"), "0.21.2")
+                self.assertEqual(self.origin("show", "main:" + app + "/beszel_sha256") + "\n", checksums("0.21.2"))
         self.assert_created_tag("v0.21.2", "Release v0.21.2")
         release = self.created_release()
         self.assertEqual((release["tag"], release["title"], release["options"]),
                          ("v0.21.2", "Release v0.21.2", ["--verify-tag"]))
+
+    def test_upstream_release_without_checksums_is_not_published(self):
+        self.env["BESZEL_RELEASE_API"] = fixture_releases(self.scratch / "incomplete")
+        (self.scratch / "incomplete/0.21.2").write_text(json.dumps({"assets": [{"name": ASSET}]}))
+        self.schedule()
+        refs = self.origin("for-each-ref")
+        ran, failure = self.run_job(latest="0.21.2")
+        self.assertEqual(ran[-1], "Update selected app versions")
+        self.assertIn("release v0.21.2 has no SHA-256 for " + ASSET, failure.stderr)
+        self.assertEqual(self.published(), [])
+        self.assertEqual(self.origin("for-each-ref"), refs)
 
     def test_scheduled_check_without_an_upstream_release_stops_after_planning(self):
         self.schedule()
@@ -928,6 +1005,8 @@ class BumpVersionTests(unittest.TestCase):
         (self.directory / "scripts").mkdir()
         self.script = self.directory / "scripts/bump-version.sh"
         shutil.copyfile(ROOT / "scripts/bump-version.sh", self.script)
+        shutil.copyfile(ROOT / "scripts/pin-checksums.py", self.directory / "scripts/pin-checksums.py")
+        self.env = dict(os.environ, BESZEL_RELEASE_API=fixture_releases(self.directory / "releases", "0.21.3"))
         self.apps = [path.parent.name for path in ROOT.glob("beszel_*/config.yaml")]
         for app in self.apps:
             directory = self.directory / app
@@ -936,7 +1015,7 @@ class BumpVersionTests(unittest.TestCase):
             (directory / "config.yaml").write_text('version: "' + version + '"\nurl: "https://github.com/example/beszel"\n')
             (directory / "CHANGELOG.md").write_text("existing notes\n")
             if app != "beszel_bridge":
-                (directory / "beszel_version").write_text("0.21.2\n")
+                fixture_app(directory, "0.21.2")
 
     def snapshot(self, apps=None):
         return {str(path.relative_to(self.directory)): path.read_bytes()
@@ -944,7 +1023,7 @@ class BumpVersionTests(unittest.TestCase):
                 for path in (self.directory / app).iterdir()}
 
     def bump(self, *args, expected_status=0):
-        result = subprocess.run(["bash", str(self.script), *args], cwd=self.directory,
+        result = subprocess.run(["bash", str(self.script), *args], cwd=self.directory, env=self.env,
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, expected_status, result.stdout + result.stderr)
         return result
@@ -984,11 +1063,19 @@ class BumpVersionTests(unittest.TestCase):
         for app in self.apps:
             self.assertIn('version: "0.21.3"', (self.directory / app / "config.yaml").read_text())
             self.assertIn("/v0.21.3", (self.directory / app / "CHANGELOG.md").read_text())
+            if app != "beszel_bridge":
+                self.assertEqual((self.directory / app / "beszel_sha256").read_text(), checksums("0.21.3"))
         # A tag run never pushes commits, so the bump reaches the branch before the tag.
         self.assertEqual(self.next_steps(result), [
             'git commit -am "Bump version to 0.21.3"', "git push",
             'git tag -a v0.21.3 -m "Release v0.21.3" && git push origin v0.21.3'])
         self.assertRegex(result.stdout, r"git push +# .*default branch")
+
+    def test_unavailable_upstream_release_changes_no_files(self):
+        before = self.snapshot()
+        result = self.bump("0.21.4", "--beszel", expected_status=1)
+        self.assertIn("Beszel 0.21.4 could not be pinned; no file was changed", result.stderr)
+        self.assertEqual(self.snapshot(), before)
 
     def test_no_changelog_keeps_release_notes_while_bumping(self):
         self.bump("0.21.2.2", "--no-changelog")
@@ -1022,6 +1109,90 @@ class BumpVersionTests(unittest.TestCase):
                 before = self.snapshot()
                 self.bump(*args, expected_status=1)
                 self.assertEqual(self.snapshot(), before)
+
+
+class ChecksumTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="beszel-checksums-")
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+        self.apps = [self.directory / name for name in ("beszel_agent", "beszel_hub")]
+        for app in self.apps:
+            app.mkdir()
+            (app / "config.yaml").write_text("arch:\n  - aarch64\n  - amd64\nports:\n  8090/tcp: 8090\n")
+            fixture_app(app, "0.21.2")
+
+    def pin(self, version, *arguments, api="", **environment):
+        return subprocess.run([sys.executable, "-B", str(ROOT / "scripts/pin-checksums.py"), version, *arguments,
+                               *map(str, self.apps)], capture_output=True, text=True,
+                              env=dict(os.environ, BESZEL_RELEASE_API=api or "file:///unavailable/", **environment))
+
+    def test_repository_pins_exactly_what_its_dockerfiles_install(self):
+        apps = sorted(path.parent for path in ROOT.glob("beszel_*/beszel_version"))
+        self.assertEqual(len(apps), 6)
+        PIN.check(apps)
+        for app in apps:
+            dockerfile = (app / "Dockerfile").read_text()
+            verified, unpacked = dockerfile.index("sha256sum -c"), dockerfile.index("tar -xzf")
+            self.assertLess(dockerfile.index("DOWNLOAD_URL="), verified, app.name)
+            self.assertLess(verified, unpacked, app.name)
+
+    def test_assets_follow_the_dockerfile_and_architectures(self):
+        dockerfile = self.apps[0] / "Dockerfile"
+        dockerfile.write_text('x="beszel-agent_linux_${BESZEL_ARCH}.tar.gz"\n')
+        self.assertEqual(PIN.installed_assets(self.apps[0]), [
+            "beszel-agent_linux_amd64.tar.gz", "beszel-agent_linux_arm64.tar.gz"])
+        self.assertIn("does not list exactly the assets", self.pin("--check").stderr)
+        dockerfile.write_text("FROM scratch\n")
+        self.assertIn("found no Beszel release asset", self.pin("--check").stderr)
+
+    def test_unchanged_version_needs_no_network(self):
+        self.assertEqual(self.pin("0.21.2").returncode, 0)
+        self.assertEqual(self.pin("--check").returncode, 0)
+
+    def test_check_names_the_command_for_a_stale_pin(self):
+        (self.apps[1] / "beszel_version").write_text("0.21.3\n")
+        result = self.pin("--check")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is for Beszel 0.21.2, not 0.21.3. Run ./scripts/pin-checksums.py 0.21.3", result.stderr)
+
+    def test_a_failure_leaves_every_app_unchanged(self):
+        api = fixture_releases(self.directory / "releases", "0.21.3")
+        # The Hub needs an asset that this release does not have.
+        (self.apps[1] / "Dockerfile").write_text('x="beszel_linux_amd64.tar.gz"\n')
+        before = {path: path.read_bytes() for app in self.apps for path in app.iterdir()}
+        for version, message in (("0.21.3", "has no SHA-256 for beszel_linux_amd64.tar.gz"),
+                                 ("0.21.4", "cannot read Beszel release v0.21.4"), ("latest", "not a Beszel version")):
+            with self.subTest(version=version):
+                result = self.pin(version, api=api)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual({path: path.read_bytes() for app in self.apps for path in app.iterdir()}, before)
+
+    def test_first_pin_creates_the_file_and_a_malformed_one_is_reported(self):
+        api = fixture_releases(self.directory / "releases", "0.21.3")
+        (self.apps[0] / "beszel_sha256").unlink()
+        self.assertEqual(self.pin("0.21.3", api=api).returncode, 0)
+        for app in self.apps:
+            self.assertEqual((app / "beszel_sha256").read_text(), checksums("0.21.3"))
+        (self.apps[0] / "beszel_sha256").write_text("# Beszel 0.21.3\nnot-a-digest  file\n")
+        self.assertIn("is malformed", self.pin("--check").stderr)
+
+    def test_workflow_token_is_sent_only_to_github(self):
+        requests = []
+
+        class Response:
+            __enter__ = lambda self: self
+            __exit__ = lambda self, *_: None
+            read = lambda self, *_: b'{"assets": []}'
+
+        for api, sent in ((PIN.RELEASE_API, "Bearer private"), ("https://mirror.example/v", None)):
+            with unittest.mock.patch.object(PIN, "urlopen", side_effect=lambda request, timeout: requests.append(request) or Response()), \
+                    unittest.mock.patch.object(PIN, "RELEASE_API", api), \
+                    unittest.mock.patch.dict(os.environ, {"GITHUB_TOKEN": "private"}):
+                PIN.release_digests("0.21.2")
+            self.assertEqual(requests[-1].get_header("Authorization"), sent)
+        self.assertTrue(PIN.RELEASE_API.startswith("https://api.github.com/repos/henrygd/beszel/"))
 
 
 if __name__ == "__main__":

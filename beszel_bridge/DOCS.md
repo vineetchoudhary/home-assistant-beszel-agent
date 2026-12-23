@@ -47,6 +47,7 @@ In Home Assistant, open **Settings > Devices & services > MQTT**. The first sync
 | Hub login fails or systems are missing | Direct URL and base path, account password, system sharing and Bridge filters. |
 | MQTT is offline or no devices appear | Broker address, credentials and TLS. Home Assistant must use the same broker and discovery prefix. |
 | A reading is unavailable or absent | **Check reading status** explains source availability. Enable [optional entities](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_bridge/CONFIGURATION.md#entity-options-and-history) for details you need in HA. |
+| Readings are unavailable while the Hub shows live data | Synchronize the clocks of the Hub and Home Assistant. **Check reading status** reports a clock difference. |
 | Optional entity enabling or retention fails | Check the app log for a Home Assistant API error. |
 | App is running but the Bridge is waiting | Watchdog checks process liveness. Use connection status, the app log and **Download diagnostics** to investigate upstream errors. |
 

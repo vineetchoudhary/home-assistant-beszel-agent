@@ -120,9 +120,12 @@ func (s *service) invalidateReadings() {
 	}
 }
 
-func (s *service) removeEntity(topic string) error {
+// dropEntity removes one entity. The caller writes the manifest once after the
+// whole batch, because a write per entity wears flash storage. If that write is
+// lost, the next start removes the same entities again.
+func (s *service) dropEntity(topic string) error {
 	entity := s.state.Topics[topic]
-	if err := s.state.removeEntity(s.pub, s.dir, topic); err != nil {
+	if err := s.state.clearEntity(s.pub, topic); err != nil {
 		return err
 	}
 	delete(s.published, topic)

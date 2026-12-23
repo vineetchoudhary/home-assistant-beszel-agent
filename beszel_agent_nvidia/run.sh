@@ -185,19 +185,33 @@ else
 fi
 
 # Choose the connection mode after custom environment variables, from the values
-# the Agent will read. Upstream checks the BESZEL_AGENT_ names first.
+# the Agent will read. Upstream checks the BESZEL_AGENT_ names first, and TOKEN
+# before TOKEN_FILE.
 HUB_URL="${BESZEL_AGENT_HUB_URL:-${HUB_URL:-}}"
 TOKEN="${BESZEL_AGENT_TOKEN:-${TOKEN:-}}"
+TOKEN_FILE="${BESZEL_AGENT_TOKEN_FILE:-${TOKEN_FILE:-}}"
 if [ -n "$HUB_URL" ] && [ -n "$TOKEN" ]; then
     # The Agent dials this one Hub and stops listening for SSH while connected.
     export HUB_URL
     export TOKEN
     bashio::log.info "Hub URL: ${HUB_URL}"
     bashio::log.info "Token configured"
+elif [ -n "$HUB_URL" ] && [ -n "$TOKEN_FILE" ]; then
+    if [ ! -f "$TOKEN_FILE" ] || [ ! -r "$TOKEN_FILE" ]; then
+        die "Configuration error: 'TOKEN_FILE' must point to a readable regular file: ${TOKEN_FILE}"
+    fi
+    if ! grep -Eq '^[[:space:]]*[^#[:space:]]' "$TOKEN_FILE"; then
+        die "Configuration error: 'TOKEN_FILE' contains no token"
+    fi
+    unset TOKEN BESZEL_AGENT_TOKEN BESZEL_AGENT_TOKEN_FILE
+    export HUB_URL
+    export TOKEN_FILE
+    bashio::log.info "Hub URL: ${HUB_URL}"
+    bashio::log.info "Using token from file: ${TOKEN_FILE}"
 elif [ -z "$HUB_URL" ] && [ -z "$TOKEN" ]; then
     # Upstream reads an exported empty HUB_URL as an invalid URL rather than as
     # unset, so remove every name to start the Agent in its SSH-only mode.
-    unset HUB_URL TOKEN BESZEL_AGENT_HUB_URL BESZEL_AGENT_TOKEN
+    unset HUB_URL TOKEN TOKEN_FILE BESZEL_AGENT_HUB_URL BESZEL_AGENT_TOKEN BESZEL_AGENT_TOKEN_FILE
     bashio::log.info "SSH-only mode: 'hub_url' and 'token' are empty. The Agent accepts SSH connections from the configured Hub keys on port 45876. Each Hub must add this system by address and port."
 elif [ -n "$HUB_URL" ]; then
     die "Configuration error: 'hub_url' is set but 'token' is empty. Set both, or leave both empty for SSH-only mode"

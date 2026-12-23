@@ -152,7 +152,9 @@ cleanup() {
     rm -rf "${TMPROOT}"
     return 0
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+# An interrupt stops the script. Cleaning up alone would let it continue.
+trap 'exit 130' INT TERM
 
 if ! docker info >/dev/null 2>&1; then
     echo "Docker is not running." >&2
@@ -228,20 +230,19 @@ build_app() {
     echo "${_img}"
 }
 
-free_port() {
-    _p="$1"
-    while nc -z 127.0.0.1 "${_p}" >/dev/null 2>&1; do _p=$((_p + 1)); done
-    echo "${_p}"
-}
-HUB_PORT="$(free_port 18300)"
-HUB_URL_HOST="http://127.0.0.1:${HUB_PORT}"
+# Each hub is published on a loopback port that Docker picks, so this can use
+# the host's curl and two runs at once never ask for the same port. Spawning a
+# container per API call made the polling loops an order of magnitude slower.
+HUB_URL_HOST=""
 # Only --multi-hub starts a second hub.
-HUB2_PORT="$(free_port $((HUB_PORT + 1)))"
-HUB2_URL_HOST="http://127.0.0.1:${HUB2_PORT}"
+HUB2_URL_HOST=""
 
-# The hub is published on a free host port so this can use the host's curl.
-# Spawning a container per API call made the polling loops an order of
-# magnitude slower.
+# The address of a started hub. Argument: container name.
+hub_url() {
+    _port="$(docker port "$1" 8090/tcp 2>/dev/null | sed -n '1s/.*://p')"
+    [ -n "${_port}" ] && echo "http://127.0.0.1:${_port}"
+}
+
 hub_api() {
     curl -s --max-time 15 "$@" 2>/dev/null
 }
@@ -287,19 +288,20 @@ done
 # mode proves the second arrangement: two Hubs reading one Agent at once.
 # ---------------------------------------------------------------------------
 
-# Start one hub and wait for it. Arguments: label, container name, network
-# alias, host port.
+# Start one hub and wait for it, leaving its address in STARTED_URL.
+# Arguments: label, container name, network alias.
 start_hub() {
     CONTAINERS="${CONTAINERS} $2"
     docker run -d --name "$2" --network "${NETWORK}" --network-alias "$3" \
-        -p "$4:8090" \
+        -p "127.0.0.1::8090" \
         --platform "$(app_platform "${HUB_APP}")" \
         -e BESZEL_HUB_USER_EMAIL="${USER_EMAIL}" \
         -e BESZEL_HUB_USER_PASSWORD="${USER_PASSWORD}" \
         "${HUB_IMAGE}" >/dev/null 2>&1
+    STARTED_URL="$(hub_url "$2")"
 
     for _ in $(seq 1 45); do
-        if [ "$(hub_api -o /dev/null -w '%{http_code}' "http://127.0.0.1:$4/api/health")" = "200" ]; then
+        if [ "$(hub_api -o /dev/null -w '%{http_code}' "${STARTED_URL}/api/health")" = "200" ]; then
             pass "$1 is serving /api/health"
             return 0
         fi
@@ -380,8 +382,10 @@ if [ "${MULTI_HUB}" -eq 1 ]; then
     # -----------------------------------------------------------------------
     head1 "Start two Hubs"
     # -----------------------------------------------------------------------
-    start_hub "hub 1" "${HUB_NAME}" hub "${HUB_PORT}" || exit 1
-    start_hub "hub 2" "${HUB2_NAME}" hub2 "${HUB2_PORT}" || exit 1
+    start_hub "hub 1" "${HUB_NAME}" hub || exit 1
+    HUB_URL_HOST="${STARTED_URL}"
+    start_hub "hub 2" "${HUB2_NAME}" hub2 || exit 1
+    HUB2_URL_HOST="${STARTED_URL}"
 
     # -----------------------------------------------------------------------
     head1 "Authenticate against each Hub API"
@@ -531,11 +535,12 @@ head1 "Start the Hub"
 # matters here: superusers are not allowed to issue universal tokens.
 CONTAINERS="${CONTAINERS} ${HUB_NAME}"
 docker run -d --name "${HUB_NAME}" --network "${NETWORK}" --network-alias hub \
-    -p "${HUB_PORT}:8090" \
+    -p "127.0.0.1::8090" \
     --platform "$(app_platform "${HUB_APP}")" \
     -e BESZEL_HUB_USER_EMAIL="${USER_EMAIL}" \
     -e BESZEL_HUB_USER_PASSWORD="${USER_PASSWORD}" \
     "${HUB_IMAGE}" >/dev/null 2>&1
+HUB_URL_HOST="$(hub_url "${HUB_NAME}")"
 
 healthy=0
 for _ in $(seq 1 45); do

@@ -177,7 +177,9 @@ cleanup() {
     [ -n "${BRIDGE_OPTIONS_DIR}" ] && rm -rf "${BRIDGE_OPTIONS_DIR}"
     return 0
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+# An interrupt stops the script. Cleaning up alone would let it continue.
+trap 'exit 130' INT TERM
 
 have_docker() { docker info >/dev/null 2>&1; }
 
@@ -208,7 +210,7 @@ if [ "${DO_STATIC}" -eq 1 ]; then
         if [ "${kind}" = "bridge" ]; then
             required_files="${required_files} compatibility.json go.mod go.sum"
         else
-            required_files="${required_files} beszel_version"
+            required_files="${required_files} beszel_version beszel_sha256"
         fi
         for f in ${required_files}; do
             if [ ! -f "${app}/${f}" ]; then
@@ -234,6 +236,9 @@ if [ "${DO_STATIC}" -eq 1 ]; then
             rbv="$(tr -d '[:space:]' < beszel_agent/beszel_version)"
             if [ "${bv}" != "${rbv}" ]; then
                 fail "${app}: beszel_version ${bv} does not match beszel_agent ${rbv}"; ok=0
+            fi
+            if ! python3 -B scripts/pin-checksums.py --check "${app}"; then
+                fail "${app}: beszel_sha256 does not pin the assets of Beszel ${bv}"; ok=0
             fi
         elif ! ./scripts/test-bridge.sh; then
             fail "${app}: Go/fixture/build checks failed"; ok=0

@@ -32,8 +32,8 @@ usage() {
     cat <<'EOF'
 
 Options:
-  --beszel            Also write beszel_version, using the app version
-  --beszel=<version>  Also write beszel_version, using this version instead
+  --beszel            Also write beszel_version and its checksums, using the app version
+  --beszel=<version>  Also write beszel_version and its checksums, using this version instead
   --no-changelog      Keep CHANGELOG.md when changing an app version
   --scope <scope>     all (default), or bridge
   --show              Print the current versions and exit
@@ -231,6 +231,16 @@ fi
 # ---------------------------------------------------------------------------
 head1 "Files"
 CHANGED=0
+BUNDLED=""
+for app in ${APPS}; do
+    if bundles_beszel "${app}"; then BUNDLED="${BUNDLED} ${app}"; fi
+done
+if [ "${BUMP_BESZEL}" -eq 1 ] && [ "${DRY_RUN}" -eq 0 ]; then
+    # Comes first: a release that cannot be pinned must not change any file.
+    # shellcheck disable=SC2086  # deliberate word splitting
+    python3 -B scripts/pin-checksums.py "${BESZEL_VERSION}" ${BUNDLED} \
+        || die "Beszel ${BESZEL_VERSION} could not be pinned; no file was changed"
+fi
 for app in ${APPS}; do
     old_app="$(config_version "${app}")"
     new_app="$(target_version "${app}")"
@@ -293,6 +303,8 @@ for app in ${APPS}; do
     if [ "${BUMP_BESZEL}" -eq 1 ] && bundles_beszel "${app}"; then
         [ "$(pinned_version "${app}")" = "${BESZEL_VERSION}" ] \
             || die "${app}: beszel_version did not settle at ${BESZEL_VERSION}"
+        python3 -B scripts/pin-checksums.py --check "${app}" \
+            || die "${app}: beszel_sha256 does not match Beszel ${BESZEL_VERSION}"
     fi
 done
 pass "selected app versions verified"
