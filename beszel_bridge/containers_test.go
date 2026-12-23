@@ -87,7 +87,7 @@ func (l *containerLab) identities() []string {
 func (l *containerLab) requireIdentities(why string, want ...string) {
 	l.t.Helper()
 	sort.Strings(want)
-	if got := l.identities(); !reflect.DeepEqual(got, want) {
+	if got := l.identities(); !slices.Equal(got, want) {
 		l.t.Fatalf("%s: got %q, want %q", why, got, want)
 	}
 }
@@ -256,6 +256,29 @@ func TestContainerSelectionSurvivesRecreation(t *testing.T) {
 		l.s.cfg.ComponentFilters = map[string]componentFilter{"containers": {Exclude: []string{pattern}}}
 		l.sync(testContainer{id: "aaaaaaaaaaaa", name: "plex"}, testContainer{id: "dddddddddddd", name: "web"})
 		l.requireIdentities("exclude pattern "+pattern, want...)
+	}
+}
+
+func TestRenamedContainerFollowsFiltersForItsNewName(t *testing.T) {
+	for name, test := range map[string]struct {
+		filter        componentFilter
+		before, after []string
+	}{
+		"leaves an exclusion": {componentFilter{Exclude: []string{"plex"}}, nil, []string{"name:plex"}},
+		"enters an exclusion": {componentFilter{Exclude: []string{"media"}}, []string{"name:plex"}, nil},
+		"leaves an inclusion": {componentFilter{Include: []string{"plex"}}, []string{"name:plex"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newContainerLab(t)
+			l.s.cfg.ComponentFilters = map[string]componentFilter{"containers": test.filter}
+			l.sync(testContainer{id: "aaaaaaaaaaaa", name: "plex"})
+			l.requireIdentities("before the rename", append([]string{}, test.before...)...)
+			for poll := 0; poll < 2; poll++ {
+				l.now = l.now.Add(time.Minute)
+				l.sync(testContainer{id: "aaaaaaaaaaaa", name: "media"})
+				l.requireIdentities("after the rename", append([]string{}, test.after...)...)
+			}
+		})
 	}
 }
 

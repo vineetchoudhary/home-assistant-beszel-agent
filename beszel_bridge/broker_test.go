@@ -134,12 +134,14 @@ func TestLeavingAnUnreachableBroker(t *testing.T) {
 			broker := newTestBroker(t, "")
 			next := cloneConfig(c)
 			next.MQTTHost, next.MQTTPort = broker.address()
+			refusal := ""
 			save := func(flags string) (int, string) {
 				t.Helper()
 				config, _ := json.Marshal(next)
 				w := webRequest(a, http.MethodPut, "/api/settings", `{"revision":1,"config":`+string(config)+flags+`}`, "172.30.32.2:1234", a.csrf)
 				var result struct{ Code, Error string }
 				_ = json.Unmarshal(w.Body.Bytes(), &result)
+				refusal = result.Error
 				if strings.Contains(result.Error, "127.0.0.1") {
 					t.Fatal("refusal contains a broker address", result.Error)
 				}
@@ -151,6 +153,13 @@ func TestLeavingAnUnreachableBroker(t *testing.T) {
 			} {
 				if status, code := save(step.flags); status != http.StatusConflict || code != step.code {
 					t.Fatalf("%q: got %d %s, want %s", step.flags, status, code, step.code)
+				}
+				if step.code == "previous_broker_unavailable" {
+					// A broker that only moved is still in use by Home Assistant.
+					moved := strings.Contains(refusal, "has a new address")
+					if sameHub := hubKey == "ssh-ed25519 collector-test"; moved != sameHub || strings.Contains(refusal, "no longer uses") == sameHub {
+						t.Fatal("refusal gives the wrong advice", refusal)
+					}
 				}
 				if a.settings.Revision != 1 || a.settings.Config.MQTTPort != deadPort {
 					t.Fatal("refused change was saved")

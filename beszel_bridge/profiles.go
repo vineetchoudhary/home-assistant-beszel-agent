@@ -232,6 +232,10 @@ func componentDescriptionFor(family, component, name string, attrs map[string]an
 			}
 		}
 	}
+	if result.namePriority == 2 && source != identity {
+		// A renamed container keeps its identity, but not the name inside it.
+		result.Aliases = result.Aliases[1:]
+	}
 	if result.namePriority == 0 {
 		for _, prefix := range []string{"SMART ", "Container ", "Service ", "Pool "} {
 			if strings.HasPrefix(name, prefix) {
@@ -286,6 +290,14 @@ func (b *telemetry) describeComponents(state *State) map[string]componentDescrip
 	add := func(family, component, name string, attrs map[string]any) {
 		description := componentDescriptionFor(family, component, name, attrs)
 		if old, ok := result[description.ID]; ok {
+			// A container's own record replaces names from its saved labels.
+			reported := description.namePriority == 2 || old.namePriority == 2
+			if family == "containers" && reported && description.namePriority != old.namePriority {
+				if old.namePriority < description.namePriority {
+					result[description.ID] = description
+				}
+				return
+			}
 			description.Aliases = append(description.Aliases, old.Aliases...)
 			if old.namePriority > description.namePriority {
 				description.Name = old.Name

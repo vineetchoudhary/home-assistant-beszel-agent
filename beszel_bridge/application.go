@@ -259,7 +259,12 @@ func (a *application) apply(ctx context.Context, request settingsRequest) error 
 			err := cleanup(ctx, previous, a.dir)
 			var unavailable *brokerUnavailable
 			if errors.As(err, &unavailable) {
-				return &actionError{409, "previous_broker_unavailable", "The previous MQTT broker could not be reached, so this Bridge's discovery was not removed from it (" + strings.TrimSuffix(err.Error(), ".") + "). Continue only if Home Assistant no longer uses that broker. Recorded history is kept."}
+				advice := "Continue only if Home Assistant no longer uses that broker."
+				if sameHub {
+					// The same discovery is published again, so nothing is orphaned.
+					advice = "You can continue if that broker is gone or has a new address. Entities keep their IDs."
+				}
+				return &actionError{409, "previous_broker_unavailable", "The previous MQTT broker address could not be reached, so this Bridge's discovery was not removed there (" + strings.TrimSuffix(err.Error(), ".") + "). " + advice + " Recorded history is kept."}
 			}
 			if err != nil {
 				return err

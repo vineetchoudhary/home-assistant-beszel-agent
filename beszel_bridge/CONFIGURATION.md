@@ -167,7 +167,7 @@ Exclude duplicate capacity from overlapping mounts or datasets. Combined usage i
 
 ### Connection changes and cleanup
 
-If the new connection cannot be verified as the same Hub and broker, the Bridge asks to remove its old discovery. Keep the old broker and settings available until cleanup succeeds. If the old broker is gone for good, confirm **Apply without it**. Entities of the same Hub then keep their IDs and history on the new broker. The Bridge follows on its own when Supervisor provides another broker. A failed first-time setup can be corrected directly if no discovery was published. Clean up before replacing the Hub or rotating its SSH key.
+If the new connection cannot be verified as the same Hub and broker, the Bridge asks to remove its old discovery. Keep the old broker and settings available until cleanup succeeds. If the old broker is gone or has a new address, confirm **Apply without it**. Entities of the same Hub then keep their IDs and history on the new broker. The Bridge follows on its own when Supervisor provides another broker. A failed first-time setup can be corrected directly if no discovery was published. Clean up before replacing the Hub or rotating its SSH key.
 
 Excluded systems are removed on a successful sync. Inaccessible systems and missing components require five minutes of consecutive complete inventories before removal.
 
