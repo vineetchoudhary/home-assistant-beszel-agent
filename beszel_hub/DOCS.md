@@ -4,12 +4,12 @@ Run the Beszel web interface and store Agent readings on **amd64** or **aarch64*
 
 ## Setup
 
-1. [Add this repository](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/docs/INSTALLATION.md#1-add-the-repository) and install **Beszel Hub**.
+1. [Add this repository](https://home-assistant-beszel.dioss.org/installation/#1-add-the-repository) and install **Beszel Hub**.
 2. Set `app_url` in **Configuration** to your Hub's address, such as `http://192.168.1.100:8090`.
 3. Save and start the app. Open that address and create the first account.
 4. Choose **Add System** and use its public key and token to configure an Agent.
 
-Open the Hub through the sidebar or **Open Web UI**. Agents and [Beszel Bridge](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_bridge/DOCS.md) use the direct Hub URL. Save and restart after configuration changes.
+Open the Hub through the sidebar or **Open Web UI**. Agents and [Beszel Bridge](https://home-assistant-beszel.dioss.org/bridge/) use the direct Hub URL. Save and restart after configuration changes.
 
 ## Configuration
 

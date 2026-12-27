@@ -1,7 +1,7 @@
 blank_issues_enabled: true
 contact_links:
   - name: Setup guides
-    url: https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/docs/INSTALLATION.md
+    url: https://home-assistant-beszel.dioss.org/installation/
     about: Step-by-step installation and troubleshooting for every app.
   - name: Beszel itself
     url: https://github.com/henrygd/beszel/issues

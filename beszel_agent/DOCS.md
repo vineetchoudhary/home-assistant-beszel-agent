@@ -8,7 +8,7 @@ Supports 64-bit Intel/AMD (**amd64**) and ARM (**aarch64**). Protection mode can
 
 ## Setup
 
-1. [Add this repository](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/docs/INSTALLATION.md#1-add-the-repository) and install **Beszel Agent**. Use an existing Beszel Hub or install [Beszel Hub](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_hub/DOCS.md) first.
+1. [Add this repository](https://home-assistant-beszel.dioss.org/installation/#1-add-the-repository) and install **Beszel Agent**. Use an existing Beszel Hub or install [Beszel Hub](https://home-assistant-beszel.dioss.org/hub/) first.
 2. In the Hub, choose **Add System**. Copy its public key and token into the app's **Configuration**, then set `hub_url` to the Hub's address. If asked for the monitored host, use Home Assistant's IP address and port `45876`.
 3. Set Protection mode as described above, save and start the app. Confirm live readings in the Hub. Save and restart after configuration changes.
 

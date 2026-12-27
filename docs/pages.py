@@ -1,8 +1,8 @@
 """What the documentation site needs besides the files in docs/. MkDocs runs this while it builds the site ("hooks" in mkdocs.yml).
 
 Home Assistant shows each app's DOCS.md from the app's own folder, but MkDocs only reads docs/. So the guides stay where they are and
-are added here. The links in all guides are written for GitHub and Home Assistant. Here they become links within the site, and what the
-site doesn't have leads to GitHub.
+are added here. The links in all guides are written for GitHub and Home Assistant: an app's guide leads to this site with full addresses,
+because Home Assistant shows it too. Here they become links within the site, and what the site doesn't have leads to GitHub.
 """
 import posixpath
 import re
@@ -16,6 +16,7 @@ from mkdocs.structure.files import File
 
 ROOT = Path(__file__).resolve().parent.parent
 REPOSITORY = "vineetchoudhary/home-assistant-beszel-agent"
+SITE = "https://home-assistant-beszel.dioss.org/"
 FULL_LINK = re.compile(rf"https://(github\.com/{REPOSITORY}/blob|raw\.githubusercontent\.com/{REPOSITORY})/main/")
 log = get_plugin_logger("pages")
 
@@ -74,6 +75,7 @@ def on_files(files, config):
     Links.files = {file.edit_uri: file for file in files if file.inclusion.is_included()}
     for path, (address, *_) in (PAGES | TEMPLATES).items():
         Links.files[path].dest_uri = f"{address}/index.html"
+    Links.addresses = {file.url.removeprefix("./"): file for file in Links.files.values()}
     return files
 
 
@@ -101,6 +103,7 @@ def on_serve(server, config, builder):      # the preview also shows changes to 
 class Links(Treeprocessor):
     page = None     # the one whose links these are
     files = {}      # what the site has, by its path in the repository
+    addresses = {}  # the same, by its address on the site
 
     def run(self, root):
         for element in root.iter():
@@ -110,17 +113,25 @@ class Links(Treeprocessor):
 
     def within_site(self, link):
         path, hash_sign, anchor = link.partition("#")
+        if path.startswith(SITE):
+            file = self.addresses.get(path.removeprefix(SITE))
+            if not file:
+                log.warning(f"{self.page.edit_uri} has a link to {path}, which isn't a page of this site")
+                return link
+            return self.from_here(file) + hash_sign + anchor
         path, is_full = FULL_LINK.subn("", path)
         if not is_full:
             if not path or AMP_SUBSTITUTE in link or re.match(r"[a-z]+:|/", path):      # an anchor on the same page, an e-mail address or another web site
                 return link
             path = posixpath.normpath(posixpath.join(posixpath.dirname(self.page.edit_uri), path))
         if path in self.files:
-            path = posixpath.relpath(self.files[path].src_uri, posixpath.dirname(self.page.src_uri) or ".")
-            return path + hash_sign + anchor
+            return self.from_here(self.files[path]) + hash_sign + anchor
         if not (ROOT / path).exists():
             log.warning(f"{self.page.edit_uri} has a link to {path}, which doesn't exist")
         return link if is_full else f"https://github.com/{REPOSITORY}/blob/main/{path}{hash_sign}{anchor}"
+
+    def from_here(self, file):
+        return posixpath.relpath(file.src_uri, posixpath.dirname(self.page.src_uri) or ".")
 
 
 class LinksExtension(Extension):

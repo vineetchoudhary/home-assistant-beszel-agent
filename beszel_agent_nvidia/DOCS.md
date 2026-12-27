@@ -28,7 +28,7 @@ This changes the runtime for every container and is outside Home Assistant's sup
 
 ## Setup
 
-1. [Add this repository](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/docs/INSTALLATION.md#1-add-the-repository) and install **Beszel Agent (NVIDIA GPU)**. Use an existing Beszel Hub or install [Beszel Hub](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_hub/DOCS.md) first.
+1. [Add this repository](https://home-assistant-beszel.dioss.org/installation/#1-add-the-repository) and install **Beszel Agent (NVIDIA GPU)**. Use an existing Beszel Hub or install [Beszel Hub](https://home-assistant-beszel.dioss.org/hub/) first.
 2. In the Hub, choose **Add System**. Copy its public key and token into the app's **Configuration**, then set `hub_url` to the Hub's address. If asked for the monitored host, use Home Assistant's IP address and port `45876`.
 3. Set Protection mode as described above, save and start the app. Confirm live readings in the Hub. Save and restart after configuration changes.
 
@@ -56,7 +56,7 @@ custom_volumes: []
 
 ## Advanced options
 
-Use the common Agent instructions for [multiple Hubs and key files](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent/DOCS.md#multiple-hubs-and-key-files), [token files](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent/DOCS.md#registration-token-from-a-file), [environment variables](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent/DOCS.md#environment-variables), [private HTTPS certificates](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent/DOCS.md#private-https-certificates) and [custom volume checks](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent/DOCS.md#custom-volume-checks).
+Use the common Agent instructions for [multiple Hubs and key files](https://home-assistant-beszel.dioss.org/agent/#multiple-hubs-and-key-files), [token files](https://home-assistant-beszel.dioss.org/agent/#registration-token-from-a-file), [environment variables](https://home-assistant-beszel.dioss.org/agent/#environment-variables), [private HTTPS certificates](https://home-assistant-beszel.dioss.org/agent/#private-https-certificates) and [custom volume checks](https://home-assistant-beszel.dioss.org/agent/#custom-volume-checks).
 
 ## NVIDIA GPU configuration
 
@@ -77,7 +77,7 @@ See the [GPU guide](https://beszel.dev/guide/gpu) for collector details.
 
 ## S.M.A.R.T. configuration
 
-Drives are detected automatically. Use [SMART_DEVICES](https://github.com/vineetchoudhary/home-assistant-beszel-agent/blob/main/beszel_agent_smart/DOCS.md#smart-configuration) to choose disks or device types.
+Drives are detected automatically. Use [SMART_DEVICES](https://home-assistant-beszel.dioss.org/agent-smart/#smart-configuration) to choose disks or device types.
 
 ## Ports and backups
 
