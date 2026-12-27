@@ -1,0 +1,140 @@
+# The documentation site: https://home-assistant-beszel.dioss.org/. docs/CONTRIBUTING.md says how to look at it while writing.
+# A push to main that changes the site also publishes it (.github/workflows/site.yml).
+site_name: Beszel for Home Assistant
+site_url: https://home-assistant-beszel.dioss.org/
+site_description: Run Beszel Hub and Agents as Home Assistant apps, and bring their readings into your dashboards.
+repo_url: https://github.com/vineetchoudhary/home-assistant-beszel-agent
+repo_name: GitHub
+edit_uri: edit/main/
+copyright: >-
+  A community project. It isn't made by the authors of <a href="https://github.com/henrygd/beszel">Beszel</a>.
+  The logo is Beszel's, © 2024 henrygd, used under its <a href="https://github.com/henrygd/beszel/blob/main/LICENSE">MIT License</a>.
+
+# The guides in the app folders are named as in the repository. docs/pages.py adds them, and has every page's address and description.
+nav:
+  - Home: index.md
+  - Get started:
+      - Which apps you need: APPS.md
+      - Install them: INSTALLATION.md
+  - Hub and Agents:
+      - Hub: beszel_hub/DOCS.md
+      - Agent: beszel_agent/DOCS.md
+      - Agent (S.M.A.R.T.): beszel_agent_smart/DOCS.md
+      - Agent (Intel GPU): beszel_agent_intel/DOCS.md
+      - Agent (AMD GPU): beszel_agent_amd/DOCS.md
+      - Agent (NVIDIA GPU): beszel_agent_nvidia/DOCS.md
+  - Bridge:
+      - Set it up: beszel_bridge/DOCS.md
+      - On Docker: beszel_bridge/DOCKER.md
+      - All settings: beszel_bridge/CONFIGURATION.md
+  - Dashboards:
+      - Templates: dashboards/beszel/README.md
+      - Set one up: dashboards/beszel/SETUP.md
+      - Server overview: dashboards/beszel/server-overview.md
+      - Server detail: dashboards/beszel/server-detail.md
+      - Storage and SMART: dashboards/beszel/storage-health.md
+  - Project:
+      - How it works: ARCHITECTURE.md
+      - Security: SECURITY.md
+      - Contributing: CONTRIBUTING.md
+  # The two ways to support the project. docs/stylesheets/site.css turns them into buttons in the header.
+  - Sponsor on GitHub: https://github.com/sponsors/vineetchoudhary
+  - Buy me a coffee: https://buymeacoffee.com/vineetchoudhary
+
+theme:
+  name: material
+  custom_dir: docs/overrides
+  logo: images/logo.svg
+  favicon: images/logo.svg
+  font:
+    text: Inter
+    code: JetBrains Mono
+  icon:
+    repo: fontawesome/brands/github
+    edit: material/pencil-outline
+  palette:
+    - media: "(prefers-color-scheme)"
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-auto
+        name: As the system is. Switch to light
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/white-balance-sunny
+        name: Light. Switch to dark
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Dark. Switch to what the system is
+  features:
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.top
+    - navigation.tracking
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+
+extra:
+  generator: false      # no "Made with Material for MkDocs"
+  social:
+    - icon: simple/githubsponsors
+      link: https://github.com/sponsors/vineetchoudhary
+      name: Sponsor on GitHub
+    - icon: simple/buymeacoffee
+      link: https://buymeacoffee.com/vineetchoudhary
+      name: Buy me a coffee
+
+hooks:
+  - docs/pages.py
+
+plugins:
+  - search
+  - privacy:            # the site serves the theme's fonts itself, so that visitors don't load them from Google
+      assets_exclude:
+        - unpkg.com/mermaid@11/*        # 3 MB, for diagrams that no page here has; it's only loaded for those
+
+markdown_extensions:
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+extra_css:
+  - stylesheets/site.css
+extra_javascript:
+  - javascripts/site.js
+
+# Links to the maintainers' documents lead to GitHub.
+exclude_docs: |
+  /MANUAL_CHECKLIST.md
+  /RELEASE.md
+  /TESTING.md
+  /screenshots/beszel-bridge/README.md
+  /bridge-evidence/
+  /overrides/
+  /pages.py
+  /requirements.txt
+  __pycache__/
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn

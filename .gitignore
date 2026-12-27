@@ -5,3 +5,8 @@
 /docs/bridge-evidence/
 /beszel_bridge/secrets/
 /beszel_bridge/.env
+
+# The documentation site, built here (mkdocs.yml).
+/site/
+/.cache/
+__pycache__/

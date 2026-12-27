@@ -31,6 +31,7 @@ Using Home Assistant Container or another Docker host? [Install the standalone B
 
 ## Documentation
 
+- [All guides on the documentation site](https://home-assistant-beszel.dioss.org/)
 - [App selection and configuration](docs/APPS.md)
 - [Home Assistant dashboard setup](docs/dashboards/beszel/SETUP.md)
 

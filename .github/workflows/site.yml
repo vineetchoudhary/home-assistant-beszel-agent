@@ -1,0 +1,64 @@
+# The documentation site (mkdocs.yml, docs/ and the guides in the app folders). It's built for each pull request, which finds links that
+# lead nowhere. A push to main that changes the site publishes it. Run by hand on main, it's published again.
+name: Documentation Site
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+    paths:
+      - 'mkdocs.yml'
+      - 'docs/**'
+      - 'beszel_*/DOCS.md'
+      - 'beszel_bridge/CONFIGURATION.md'
+      - 'beszel_bridge/DOCKER.md'
+      - '.github/workflows/site.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer commit replaces the run of a pull request. On main, runs wait their turn, so that the newest one is published last.
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # In a job of its own that may only read: what builds the site is other people's software.
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the site
+        run: |
+          python3 -m venv ../mkdocs
+          ../mkdocs/bin/pip install -q -r docs/requirements.txt
+          ../mkdocs/bin/mkdocs build --strict
+
+      - name: Keep it for publishing
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Publish to GitHub Pages
+        id: pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
