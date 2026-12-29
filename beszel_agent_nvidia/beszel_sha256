@@ -1,3 +1,3 @@
-# Beszel 0.21.2
-55e2b860b681bbabb647b34c415580c95365e76db05ab70832ce0abd8a89f788  beszel-agent_linux_amd64_glibc.tar.gz
-4f5dcea27c3f9e2ba30218e7d7039f4df548ded1c470df9eefe00975722aad13  beszel-agent_linux_arm64.tar.gz
+# Beszel 0.22.0
+e171e5d50c41ba64f55e8811477c57557f587e7c82e0982af4287667e077566d  beszel-agent_linux_amd64_glibc.tar.gz
+1b2a51bd255c8fc24bcecec6d6ca0895831a6255cb26cfb98f0d38d941a317cf  beszel-agent_linux_arm64.tar.gz
